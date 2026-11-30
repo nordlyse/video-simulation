@@ -1,9 +1,11 @@
-"""Place the extracted person in a vector eruption.
+"""Place the extracted person on a chosen vector background.
 
-A ridged cone, darkened clouds, and lava that branches downhill.
+Scenes: volcano, arctic. The person frame is read only from the local ready folder.
 """
 
 from pathlib import Path
+import os
+import sys
 
 import cv2
 import kornia
@@ -1212,7 +1214,22 @@ def compose_frame(index, sprite, lobe_field, backdrop):
     return frame, placed
 
 
+def chosen_scene():
+    """volcano is the default. Pass arctic to stand on the polar ice instead."""
+    if len(sys.argv) > 1:
+        name = sys.argv[1]
+    else:
+        name = os.environ.get("SCENE", "volcano")
+    name = name.strip().lower()
+    if name not in ("volcano", "arctic"):
+        raise SystemExit("Use volcano or arctic.")
+    return name
+
+
 def main():
+    if chosen_scene() == "arctic":
+        import arctic
+        return arctic.run_arctic()
     ready.mkdir(parents=True, exist_ok=True)
     sprite = person_sprite(WIDTH, HEIGHT)
     rng = np.random.default_rng(3)
