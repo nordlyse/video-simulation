@@ -35,42 +35,103 @@ def build_arctic(grain):
     return painted
 
 
-def _skyline(x0, x1, base, bumps):
-    line = np.full(WIDTH, float(HEIGHT + 20), np.float32)
-    xs = np.arange(x0, x1, dtype=np.float32)
-    local = (xs - x0) / max(x1 - x0, 1.0)
-    height = np.full(xs.shape, base, np.float32)
-    for center, lift, width in bumps:
-        height -= lift * np.exp(-((local - center) ** 2) / (2 * width ** 2))
-    line[x0:x1] = height
+def _profile(grain_row, x0, x1, base, lift, blur, shoulders):
+    """A broad crest with a little unevenness. The rim stays soft."""
+    line = np.full(WIDTH, float(HEIGHT + 40), np.float32)
+    row = np.asarray(grain_row[x0:x1], np.float32).reshape(1, -1)
+    row = cv2.GaussianBlur(row, (0, 0), blur).ravel()
+    row = (row - row.min()) / (row.max() - row.min() + 1e-3)
+    xs = np.linspace(0, 1, x1 - x0, dtype=np.float32)
+    shape = np.zeros(x1 - x0, np.float32)
+    for center, amount, width in shoulders:
+        shape += amount * np.exp(-((xs - center) ** 2) / (2 * width ** 2))
+    shape /= shape.max() + 1e-3
+    line[x0:x1] = base - lift * (0.58 * shape + 0.42 * row)
     return line
 
 
-def add_glaciers(frame, grain):
-    """Two broad ice cliffs across the far water, sloping down into an open channel."""
-    yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
+def _drop(line, start, end, shore):
+    """Hold the cliff, then let the face fall into the sea."""
     span = np.arange(WIDTH, dtype=np.float32)
-    left = _skyline(0, 520, 236, ((0.2, 150, 0.14), (0.5, 108, 0.13), (0.78, 40, 0.08)))
-    right = _skyline(440, WIDTH, 232, ((0.22, 64, 0.1), (0.5, 142, 0.15), (0.82, 100, 0.12)))
-    left_fade = np.clip((span - 330) / 160.0, 0, 1)
-    right_fade = np.clip((630 - span) / 160.0, 0, 1)
-    shore = 400.0
-    left = left * (1 - left_fade) + shore * left_fade
-    right = right * (1 - right_fade) + shore * right_fade
-    line = np.minimum(left, right)
-    foot = 372.0 + 7.0 * np.sin(span * 0.017)
+    if end > start:
+        fade = np.clip((span - start) / (end - start), 0, 1)
+        fade = np.where(span < start, 0.0, fade)
+    else:
+        fade = np.clip((start - span) / (start - end), 0, 1)
+        fade = np.where(span > start, 0.0, fade)
+    fade = fade ** 1.65
+    dropped = line * (1.0 - fade) + shore * fade
+    return np.where(line < HEIGHT, dropped, line)
+
+
+def _paint_ice(frame, grain, line, foot, strength):
+    """Snow along the crest and blue ice down the face."""
+    yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
     mask = ((yy >= line) & (yy <= foot)).astype(np.float32)
-    mask *= np.clip((foot - yy) / 34.0, 0, 1)
-    mask = cv2.GaussianBlur(mask, (0, 0), 1.5)
-    depth = np.clip((yy - line) / 140.0, 0, 1)
-    light = np.clip(1.05 - depth * 0.72, 0, 1)
-    lit = np.array([246, 248, 252], np.float32)
-    blue = np.array([150, 112, 90], np.float32)
-    tone = blue * (1 - light[..., None]) + lit * light[..., None]
-    tone *= (0.96 + 0.05 * grain)[..., None]
-    alpha = np.clip(mask, 0, 1)[..., None]
+    mask *= np.clip((foot - yy) / 22.0, 0, 1)
+    mask = cv2.GaussianBlur(mask, (0, 0), 1.2)
+    depth = np.clip((yy - line) / 150.0, 0, 1)
+    wall = np.clip((depth - 0.02) / 0.34, 0, 1) ** 0.85
+    lower = np.clip((depth - 0.32) / 0.5, 0, 1)
+    broad = cv2.GaussianBlur(grain, (0, 0), 14)
+    mottle = cv2.GaussianBlur(grain, (0, 0), 4.5)
+    sun = 0.8 + 0.2 * (1.0 - xx / (WIDTH - 1))
+    snow = np.array([250, 252, 255], np.float32)
+    ice = np.array([186, 148, 126], np.float32)
+    deep = np.array([118, 74, 58], np.float32)
+    tone = snow * (1.0 - wall[..., None]) + ice * wall[..., None]
+    tone = tone * (1.0 - lower[..., None] * 0.5) + deep * (lower[..., None] * 0.5)
+    tone *= (0.72 + 0.38 * mottle)[..., None] * (0.9 + 0.16 * broad)[..., None] * sun[..., None]
+    alpha = np.clip(mask * strength, 0, 1)[..., None]
     base = frame.astype(np.float32)
-    frame[:] = np.clip(base * (1 - alpha) + tone * alpha, 0, 255).astype(np.uint8)
+    frame[:] = np.clip(base * (1.0 - alpha) + tone * alpha, 0, 255).astype(np.uint8)
+
+
+def add_glaciers(frame, grain):
+    """Distant ice, then two nearer cliffs with snow caps and blue faces."""
+    span = np.arange(WIDTH, dtype=np.float32)
+    foot = 378.0 + 6.0 * np.sin(span * 0.02 + 0.4)
+    far = _profile(
+        grain[24],
+        0,
+        WIDTH,
+        270,
+        34,
+        22,
+        ((0.2, 0.7, 0.16), (0.5, 1.0, 0.2), (0.78, 0.6, 0.14)),
+    )
+    _paint_ice(frame, grain, far, HORIZON - 10, 0.38)
+    middle = _profile(
+        grain[90],
+        400,
+        590,
+        318,
+        48,
+        12,
+        ((0.35, 0.8, 0.2), (0.7, 1.0, 0.18)),
+    )
+    _paint_ice(frame, grain, middle, 352.0, 0.72)
+    left = _profile(
+        grain[48],
+        0,
+        470,
+        214,
+        108,
+        16,
+        ((0.16, 1.0, 0.18), (0.46, 0.82, 0.16), (0.74, 0.5, 0.12)),
+    )
+    left = _drop(left, 360, 455, 408.0)
+    right = _profile(
+        grain[70],
+        500,
+        WIDTH,
+        210,
+        112,
+        16,
+        ((0.22, 0.62, 0.14), (0.52, 1.0, 0.18), (0.8, 0.78, 0.14)),
+    )
+    right = _drop(right, 610, 515, 408.0)
+    _paint_ice(frame, grain, np.minimum(left, right), foot, 1.0)
 
 
 def add_arctic_clouds(frame, index):
