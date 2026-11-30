@@ -132,15 +132,22 @@ def add_floe(frame, grain, index):
 
 
 def add_snow(frame, index):
-    """A few flakes drift down across the cold air."""
+    """Flakes drift down across the cold air."""
     snow = np.random.default_rng(9)
-    count = 36
+    count = 120
     xs = snow.integers(0, WIDTH, size=count)
-    ys = snow.integers(0, HEIGHT - 30, size=count)
+    ys = snow.integers(0, HEIGHT - 20, size=count)
+    sizes = snow.integers(3, 6, size=count)
+    layer = np.zeros(frame.shape[:2], np.float32)
     for flake in range(count):
         x = int((int(xs[flake]) - index * 0.35) % WIDTH)
-        y = int((int(ys[flake]) + index * 1.4) % (HEIGHT - 24))
-        cv2.circle(frame, (x, y), 1, (248, 250, 252), -1)
+        y = int((int(ys[flake]) + index * 1.4) % (HEIGHT - 16))
+        cv2.circle(layer, (x, y), int(sizes[flake]), 1.0, -1)
+    layer = cv2.GaussianBlur(layer, (0, 0), 1.0)
+    alpha = np.clip(layer, 0, 1)[..., None]
+    white = np.array([248, 250, 252], np.float32)
+    base = frame.astype(np.float32)
+    frame[:] = np.clip(base * (1 - alpha) + white * alpha, 0, 255).astype(np.uint8)
 
 
 def cool_sprite(sprite):
