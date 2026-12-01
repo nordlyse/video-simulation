@@ -87,10 +87,52 @@ def _paint_ice(frame, grain, line, foot, strength):
     frame[:] = np.clip(base * (1.0 - alpha) + tone * alpha, 0, 255).astype(np.uint8)
 
 
-def add_glaciers(frame, grain):
-    """Distant ice, then two nearer cliffs with snow caps and blue faces."""
+def _near_crests(grain):
+    """The ice lines snow can settle on."""
     span = np.arange(WIDTH, dtype=np.float32)
     foot = 378.0 + 6.0 * np.sin(span * 0.02 + 0.4)
+    middle = _profile(
+        grain[90],
+        400,
+        590,
+        318,
+        48,
+        12,
+        ((0.35, 0.8, 0.2), (0.7, 1.0, 0.18)),
+    )
+    left = _drop(
+        _profile(
+            grain[48],
+            0,
+            470,
+            214,
+            108,
+            16,
+            ((0.16, 1.0, 0.18), (0.46, 0.82, 0.16), (0.74, 0.5, 0.12)),
+        ),
+        360,
+        455,
+        408.0,
+    )
+    right = _drop(
+        _profile(
+            grain[70],
+            500,
+            WIDTH,
+            210,
+            112,
+            16,
+            ((0.22, 0.62, 0.14), (0.52, 1.0, 0.18), (0.8, 0.78, 0.14)),
+        ),
+        610,
+        515,
+        408.0,
+    )
+    return left, right, middle, foot
+
+
+def add_glaciers(frame, grain):
+    """Distant ice, then two nearer cliffs with snow caps and blue faces."""
     far = _profile(
         grain[24],
         0,
@@ -101,36 +143,8 @@ def add_glaciers(frame, grain):
         ((0.2, 0.7, 0.16), (0.5, 1.0, 0.2), (0.78, 0.6, 0.14)),
     )
     _paint_ice(frame, grain, far, HORIZON - 10, 0.38)
-    middle = _profile(
-        grain[90],
-        400,
-        590,
-        318,
-        48,
-        12,
-        ((0.35, 0.8, 0.2), (0.7, 1.0, 0.18)),
-    )
+    left, right, middle, foot = _near_crests(grain)
     _paint_ice(frame, grain, middle, 352.0, 0.72)
-    left = _profile(
-        grain[48],
-        0,
-        470,
-        214,
-        108,
-        16,
-        ((0.16, 1.0, 0.18), (0.46, 0.82, 0.16), (0.74, 0.5, 0.12)),
-    )
-    left = _drop(left, 360, 455, 408.0)
-    right = _profile(
-        grain[70],
-        500,
-        WIDTH,
-        210,
-        112,
-        16,
-        ((0.22, 0.62, 0.14), (0.52, 1.0, 0.18), (0.8, 0.78, 0.14)),
-    )
-    right = _drop(right, 610, 515, 408.0)
     _paint_ice(frame, grain, np.minimum(left, right), foot, 1.0)
 
 
@@ -171,12 +185,17 @@ def add_water(frame, index):
     frame[:] = np.clip(base * (1 - alpha) + shine * alpha, 0, 255).astype(np.uint8)
 
 
+def _floe_edge(index):
+    xx = np.arange(WIDTH, dtype=np.float32)
+    sway = 2.0 * np.sin(index * 0.04)
+    edge = FLOE + sway + 4 * np.sin(xx * 0.02 + 0.4)
+    return edge + np.clip(220.0 - xx, 0, 220) * 0.42
+
+
 def add_floe(frame, grain, index):
     """The sheet of ice in the ocean. The person stands on this."""
     yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
-    sway = 2.0 * np.sin(index * 0.04)
-    edge = FLOE + sway + 4 * np.sin(xx * 0.02 + 0.4)
-    edge = edge + np.clip(220.0 - xx, 0, 220) * 0.42
+    edge = _floe_edge(index)
     ice = yy >= edge
     soft = cv2.GaussianBlur(ice.astype(np.float32), (0, 0), 1.1)
     lit = np.array([242, 244, 248], np.float32)
@@ -192,13 +211,67 @@ def add_floe(frame, grain, index):
     frame[:] = np.clip(base * (1 - alpha) + tone * alpha, 0, 255).astype(np.uint8)
 
 
-def add_snow(frame, index):
-    """Flakes drift down across the cold air."""
+def _flakes():
+    """The same flakes every frame, so the piles stay under the falling snow."""
     snow = np.random.default_rng(9)
     count = 120
     xs = snow.integers(0, WIDTH, size=count)
     ys = snow.integers(0, HEIGHT - 20, size=count)
     sizes = snow.integers(3, 6, size=count)
+    return xs, ys, sizes
+
+
+def _settle(x, phase, edge, left, right, middle, foot):
+    """A resting spot on ice. Open water gets none."""
+    tops = []
+    for line, limit in ((left, foot[x]), (right, foot[x]), (middle, 352.0)):
+        top = float(line[x])
+        if top < float(limit) - 12 and top < float(edge[x]) - 24:
+            tops.append(top)
+    if tops and phase % 3 == 0:
+        y = int(tops[phase % len(tops)] + 4 + phase % 22)
+        limit = float(foot[x])
+        if y < limit - 6 and y < float(edge[x]) - 16:
+            return y
+    if float(edge[x]) < HEIGHT - 30:
+        return int(min(HEIGHT - 6, edge[x] + 8 + phase % 26))
+    return None
+
+
+def add_drifts(frame, index, grain):
+    """Small piles grow where the flakes have been landing."""
+    xs, ys, sizes = _flakes()
+    edge = _floe_edge(index)
+    left, right, middle, foot = _near_crests(grain)
+    cover = np.zeros(frame.shape[:2], np.float32)
+    shade = np.zeros(frame.shape[:2], np.float32)
+    age = index / max(place.FRAMES - 1, 1)
+    for flake in range(0, len(xs), 2):
+        phase = int(ys[flake])
+        grown = np.clip((age - (phase % 100) / 100.0 * 0.4) / 0.72, 0, 1)
+        if grown <= 0.04:
+            continue
+        x = int(xs[flake])
+        y = _settle(x, phase, edge, left, right, middle, foot)
+        if y is None:
+            continue
+        radius = int(3 + grown * (5 + int(sizes[flake]) * 0.45))
+        axes = (max(4, radius), max(2, int(radius * 0.32)))
+        cv2.ellipse(shade, (x + 2, y + 2), axes, 0, 0, 360, float(grown) * 0.5, -1)
+        cv2.ellipse(cover, (x, y), axes, 0, 0, 360, float(grown) * 0.62, -1)
+    shade = cv2.GaussianBlur(shade, (0, 0), 3.2)
+    cover = cv2.GaussianBlur(cover, (0, 0), 2.6)
+    white = np.array([250, 252, 255], np.float32)
+    base = frame.astype(np.float32)
+    base *= 1.0 - np.clip(shade, 0, 1)[..., None] * 0.42
+    alpha = np.clip(cover, 0, 1)[..., None]
+    frame[:] = np.clip(base * (1.0 - alpha) + white * alpha, 0, 255).astype(np.uint8)
+
+
+def add_snow(frame, index):
+    """Flakes drift down across the cold air."""
+    xs, ys, sizes = _flakes()
+    count = len(xs)
     layer = np.zeros(frame.shape[:2], np.float32)
     for flake in range(count):
         x = int((int(xs[flake]) - index * 0.35) % WIDTH)
@@ -225,6 +298,7 @@ def compose_arctic(index, sprite, grain, backdrop):
     add_arctic_clouds(frame, index)
     add_water(frame, index)
     add_floe(frame, grain, index)
+    add_drifts(frame, index, grain)
     add_snow(frame, index)
     placed = False
     if sprite is not None:
