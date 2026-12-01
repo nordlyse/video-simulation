@@ -172,17 +172,38 @@ def add_arctic_clouds(frame, index):
     frame[:] = np.clip(base * (1 - alpha) + color * alpha, 0, 255).astype(np.uint8)
 
 
-def add_water(frame, index):
-    """A slow shimmer on the open water between the glaciers and the floe."""
+def add_water(frame, index, grain):
+    """Wave crests travel from right to left, the same way the clouds drift."""
     yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
-    band = (yy > HORIZON + 6) & (yy < FLOE + 6)
-    wave = np.sin(xx * 0.018 + index * 0.12)
-    glint = np.clip(wave, 0, 1) ** 2
-    glint = cv2.GaussianBlur(glint.astype(np.float32), (0, 0), 6)
-    shine = np.array([210, 196, 170], np.float32)
-    alpha = (glint * 0.16 * band)[..., None]
+    left, right, middle, foot = _near_crests(grain)
+    near = np.minimum(left, right)
+    on_ice = ((yy >= near) & (yy <= foot)) | ((yy >= middle) & (yy <= 352.0))
+    band = (yy > HORIZON + 2) & (yy < FLOE + 10) & ~on_ice
+    wind = index * 2.4
+    crests = np.zeros(frame.shape[:2], np.float32)
+    troughs = np.zeros(frame.shape[:2], np.float32)
+    for center, amp, freq, phase, thick in (
+        (324.0, 8.0, 0.017, 0.3, 6.0),
+        (356.0, 10.0, 0.012, 1.8, 7.0),
+        (392.0, 7.0, 0.021, 2.9, 5.0),
+    ):
+        along = xx + wind
+        line = center + amp * np.sin(along * freq + phase)
+        line += amp * 0.35 * np.sin(along * freq * 2.1 + phase * 1.4)
+        dist = yy - line
+        crests += np.exp(-(dist ** 2) / (2 * thick ** 2))
+        troughs += np.exp(-((dist - thick * 1.8) ** 2) / (2 * (thick * 0.9) ** 2))
+    crests = cv2.GaussianBlur(np.clip(crests, 0, 1).astype(np.float32), (0, 0), 1.1)
+    troughs = cv2.GaussianBlur(np.clip(troughs, 0, 1).astype(np.float32), (0, 0), 1.1)
+    crests *= band
+    troughs *= band * (1.0 - np.clip(crests, 0, 1))
+    shine = np.array([188, 156, 128], np.float32)
+    shadow = np.array([46, 26, 14], np.float32)
     base = frame.astype(np.float32)
-    frame[:] = np.clip(base * (1 - alpha) + shine * alpha, 0, 255).astype(np.uint8)
+    dark = np.clip(troughs, 0, 1)[..., None]
+    base = base * (1.0 - dark * 0.3) + shadow * (dark * 0.3)
+    alpha = np.clip(crests, 0, 1)[..., None] * 0.55
+    frame[:] = np.clip(base * (1.0 - alpha) + shine * alpha, 0, 255).astype(np.uint8)
 
 
 def _floe_edge(index):
@@ -296,7 +317,7 @@ def cool_sprite(sprite):
 def compose_arctic(index, sprite, grain, backdrop):
     frame = backdrop.copy()
     add_arctic_clouds(frame, index)
-    add_water(frame, index)
+    add_water(frame, index, grain)
     add_floe(frame, grain, index)
     add_drifts(frame, index, grain)
     add_snow(frame, index)
