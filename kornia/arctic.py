@@ -173,36 +173,33 @@ def add_arctic_clouds(frame, index):
 
 
 def add_water(frame, index, grain):
-    """Wave crests travel from right to left, the same way the clouds drift."""
+    """Swells travel from right to left, each one a back moving through the sea."""
     yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
     left, right, middle, foot = _near_crests(grain)
     near = np.minimum(left, right)
     on_ice = ((yy >= near) & (yy <= foot)) | ((yy >= middle) & (yy <= 352.0))
-    band = (yy > HORIZON + 2) & (yy < FLOE + 10) & ~on_ice
-    wind = index * 2.4
-    crests = np.zeros(frame.shape[:2], np.float32)
-    troughs = np.zeros(frame.shape[:2], np.float32)
-    for center, amp, freq, phase, thick in (
-        (324.0, 8.0, 0.017, 0.3, 6.0),
-        (356.0, 10.0, 0.012, 1.8, 7.0),
-        (392.0, 7.0, 0.021, 2.9, 5.0),
-    ):
-        along = xx + wind
-        line = center + amp * np.sin(along * freq + phase)
-        line += amp * 0.35 * np.sin(along * freq * 2.1 + phase * 1.4)
-        dist = yy - line
-        crests += np.exp(-(dist ** 2) / (2 * thick ** 2))
-        troughs += np.exp(-((dist - thick * 1.8) ** 2) / (2 * (thick * 0.9) ** 2))
-    crests = cv2.GaussianBlur(np.clip(crests, 0, 1).astype(np.float32), (0, 0), 1.1)
-    troughs = cv2.GaussianBlur(np.clip(troughs, 0, 1).astype(np.float32), (0, 0), 1.1)
-    crests *= band
-    troughs *= band * (1.0 - np.clip(crests, 0, 1))
-    shine = np.array([188, 156, 128], np.float32)
-    shadow = np.array([46, 26, 14], np.float32)
+    band = (yy > HORIZON + 2) & (yy < FLOE + 4) & ~on_ice
+    speed = 5.6
+    span = WIDTH + 280
+    mound = np.zeros(frame.shape[:2], np.float32)
+    crown = np.zeros(frame.shape[:2], np.float32)
+    for offset in (20.0, 300.0, 580.0, 860.0):
+        cx = (offset - index * speed) % span - 40
+        nx = (xx - cx) / 78.0
+        arch = np.sqrt(np.clip(1.0 - nx ** 2, 0, 1))
+        crest = 416.0 - arch * 32.0
+        depth = (yy - crest) / 30.0
+        body = np.clip(1.25 - depth * 0.65, 0, 1) * (arch > 0.08) * (yy >= crest) * (yy <= 418.0)
+        mound += body
+        crown += np.exp(-((yy - crest) ** 2) / (2 * 2.4 ** 2)) * (arch > 0.2)
+    mound = cv2.GaussianBlur(np.clip(mound, 0, 1), (0, 0), 1.2) * band
+    crown = cv2.GaussianBlur(np.clip(crown, 0, 1), (0, 0), 0.7) * band
+    deep = np.array([26, 14, 8], np.float32)
+    shine = np.array([240, 232, 220], np.float32)
     base = frame.astype(np.float32)
-    dark = np.clip(troughs, 0, 1)[..., None]
-    base = base * (1.0 - dark * 0.3) + shadow * (dark * 0.3)
-    alpha = np.clip(crests, 0, 1)[..., None] * 0.55
+    body = np.clip(mound, 0, 1)[..., None]
+    base = base * (1.0 - body * 0.82) + deep * (body * 0.82)
+    alpha = np.clip(crown, 0, 1)[..., None] * 0.92
     frame[:] = np.clip(base * (1.0 - alpha) + shine * alpha, 0, 255).astype(np.uint8)
 
 
