@@ -177,17 +177,17 @@ def add_water(frame, index, grain):
     yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
     left, right, middle, foot = _near_crests(grain)
     near = np.minimum(left, right)
-    on_ice = ((yy >= near) & (yy <= foot)) | ((yy >= middle) & (yy <= 352.0))
+    on_ice = ((yy >= near) & (yy <= foot - 16)) | ((yy >= middle) & (yy <= 352.0))
     open_sea = (yy > HORIZON + 2) & (yy < FLOE + 4) & ~on_ice
     phase = (xx + index * 3.6) * (2.0 * np.pi / 220.0)
     wave = np.sin(phase) + 0.32 * np.sin(phase * 2.0 + 0.7)
     wave = wave / 1.32
     peak = np.clip(wave, 0, 1) ** 4.2
     trough = np.clip(-wave, 0, 1) ** 0.7
-    shape = peak * 1.15 - trough * 0.55
-    level = 408.0 - shape * 22.0
-    drop = (yy - level) / 14.0
-    ribbon = np.clip(1.0 - np.abs(drop - 0.2) / 0.36, 0, 1)
+    shape = peak * 1.45 - trough * 0.5
+    level = 406.0 - shape * 26.0
+    drop = (yy - level) / 22.0
+    ribbon = np.clip(1.0 - np.abs(drop - 0.28) / 0.5, 0, 1)
     ribbon = cv2.GaussianBlur(ribbon.astype(np.float32), (0, 0), 0.2) * open_sea
     face = np.array([132, 96, 64], np.float32)
     trough_tone = np.array([58, 32, 18], np.float32)
