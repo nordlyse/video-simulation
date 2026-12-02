@@ -88,64 +88,67 @@ def _paint_ice(frame, grain, line, foot, strength):
 
 
 def _near_crests(grain):
-    """The ice lines snow can settle on."""
-    span = np.arange(WIDTH, dtype=np.float32)
-    foot = 378.0 + 6.0 * np.sin(span * 0.02 + 0.4)
-    middle = _profile(
-        grain[90],
-        400,
-        590,
-        318,
-        48,
-        12,
-        ((0.35, 0.8, 0.2), (0.7, 1.0, 0.18)),
-    )
-    left = _drop(
+    """One large berg in front, and smaller ice farther back."""
+    big = _drop(
         _profile(
             grain[48],
             0,
-            470,
-            214,
-            108,
+            440,
+            188,
+            128,
             16,
-            ((0.16, 1.0, 0.18), (0.46, 0.82, 0.16), (0.74, 0.5, 0.12)),
+            ((0.18, 1.0, 0.2), (0.5, 0.86, 0.16), (0.78, 0.42, 0.1)),
         ),
-        360,
-        455,
-        408.0,
+        300,
+        430,
+        400.0,
     )
     right = _drop(
         _profile(
             grain[70],
-            500,
+            600,
             WIDTH,
-            210,
-            112,
-            16,
-            ((0.22, 0.62, 0.14), (0.52, 1.0, 0.18), (0.8, 0.78, 0.14)),
+            268,
+            32,
+            18,
+            ((0.28, 0.75, 0.18), (0.68, 1.0, 0.16)),
         ),
-        610,
-        515,
-        408.0,
+        780,
+        660,
+        340.0,
     )
-    return left, right, middle, foot
+    middle = _profile(
+        grain[90],
+        430,
+        640,
+        286,
+        18,
+        14,
+        ((0.4, 0.8, 0.2), (0.75, 1.0, 0.16)),
+    )
+    foot = np.zeros(WIDTH, np.float32)
+    foot = np.where(big < HEIGHT, 372.0, foot)
+    foot = np.where(right < HEIGHT, np.maximum(foot, 330.0), foot)
+    foot = np.where(middle < HEIGHT, np.maximum(foot, 312.0), foot)
+    return big, right, middle, foot
 
 
 def add_glaciers(frame, grain):
-    """Distant ice, then two nearer cliffs with snow caps and blue faces."""
+    """Distant ice, one large berg, and smaller cliffs farther back."""
     far = _profile(
         grain[24],
         0,
         WIDTH,
-        270,
-        34,
+        274,
+        22,
         22,
         ((0.2, 0.7, 0.16), (0.5, 1.0, 0.2), (0.78, 0.6, 0.14)),
     )
-    _paint_ice(frame, grain, far, HORIZON - 10, 0.38)
-    left, right, middle, foot = _near_crests(grain)
-    _paint_ice(frame, grain, middle, 352.0, 0.72)
-    _paint_ice(frame, grain, np.minimum(left, right), foot, 1.0)
+    _paint_ice(frame, grain, far, HORIZON - 16, 0.28)
+    big, right, middle, foot = _near_crests(grain)
+    _paint_ice(frame, grain, middle, 312.0, 0.4)
+    _paint_ice(frame, grain, right, 330.0, 0.5)
+    _paint_ice(frame, grain, big, 372.0, 1.0)
 
 
 def add_arctic_clouds(frame, index):
@@ -175,19 +178,19 @@ def add_arctic_clouds(frame, index):
 def add_water(frame, index, grain):
     """One rolling sea. The crests travel from right to left with the clouds."""
     yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
-    left, right, middle, foot = _near_crests(grain)
-    near = np.minimum(left, right)
-    on_ice = ((yy >= near) & (yy <= foot - 16)) | ((yy >= middle) & (yy <= 352.0))
+    big, right, middle, foot = _near_crests(grain)
+    line = np.minimum(np.minimum(big, right), middle)
+    on_ice = (yy >= line) & (yy <= foot)
     open_sea = (yy > HORIZON + 2) & (yy < FLOE + 4) & ~on_ice
     phase = (xx + index * 3.6) * (2.0 * np.pi / 220.0)
     wave = np.sin(phase) + 0.32 * np.sin(phase * 2.0 + 0.7)
     wave = wave / 1.32
     peak = np.clip(wave, 0, 1) ** 4.2
     trough = np.clip(-wave, 0, 1) ** 0.7
-    shape = peak * 1.45 - trough * 0.5
-    level = 406.0 - shape * 26.0
-    drop = (yy - level) / 22.0
-    ribbon = np.clip(1.0 - np.abs(drop - 0.28) / 0.5, 0, 1)
+    shape = peak * 1.85 - trough * 0.4
+    level = 388.0 - shape * 36.0
+    drop = (yy - level) / 28.0
+    ribbon = np.clip(1.0 - np.abs(drop - 0.3) / 0.55, 0, 1)
     ribbon = cv2.GaussianBlur(ribbon.astype(np.float32), (0, 0), 0.2) * open_sea
     face = np.array([132, 96, 64], np.float32)
     trough_tone = np.array([58, 32, 18], np.float32)
