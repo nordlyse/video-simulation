@@ -36,17 +36,21 @@ def build_arctic(grain):
 
 
 def _profile(grain_row, x0, x1, base, lift, blur, shoulders):
-    """A broad crest with a little unevenness. The rim stays soft."""
+    """A crest that stays low, then steepens to a point."""
     line = np.full(WIDTH, float(HEIGHT + 40), np.float32)
     row = np.asarray(grain_row[x0:x1], np.float32).reshape(1, -1)
-    row = cv2.GaussianBlur(row, (0, 0), blur).ravel()
+    row = cv2.GaussianBlur(row, (0, 0), max(blur * 0.45, 1.0)).ravel()
     row = (row - row.min()) / (row.max() - row.min() + 1e-3)
     xs = np.linspace(0, 1, x1 - x0, dtype=np.float32)
     shape = np.zeros(x1 - x0, np.float32)
     for center, amount, width in shoulders:
-        shape += amount * np.exp(-((xs - center) ** 2) / (2 * width ** 2))
+        reach = max(float(width) * 1.4, 1e-3)
+        span = np.clip(1.0 - np.abs(xs - center) / reach, 0, 1)
+        shape = np.maximum(shape, amount * span ** 3.4)
     shape /= shape.max() + 1e-3
-    line[x0:x1] = base - lift * (0.58 * shape + 0.42 * row)
+    # Unevenness stays on the lower slopes. The crest itself stays a point.
+    rough = 0.16 * (1.0 - shape ** 1.5)
+    line[x0:x1] = base - lift * (shape * (1.0 - rough + rough * row))
     return line
 
 
@@ -69,7 +73,7 @@ def _paint_ice(frame, grain, line, foot, strength):
     yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
     mask = ((yy >= line) & (yy <= foot)).astype(np.float32)
     mask *= np.clip((foot - yy) / 22.0, 0, 1)
-    mask = cv2.GaussianBlur(mask, (0, 0), 1.2)
+    mask = cv2.GaussianBlur(mask, (0, 0), 0.55)
     depth = np.clip((yy - line) / 150.0, 0, 1)
     wall = np.clip((depth - 0.02) / 0.34, 0, 1) ** 0.85
     lower = np.clip((depth - 0.32) / 0.5, 0, 1)
