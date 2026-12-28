@@ -162,8 +162,8 @@ def add_grove_clouds(frame, index):
     cover = np.zeros((HEIGHT, WIDTH), np.float32)
     banks = ((140, 62, 0.3), (470, 48, 1.2), (790, 74, 2.0), (300, 118, 0.8))
     span = WIDTH + 300
-    # A clear slide from right to left. The trees and grass follow this wind.
-    speed = span / (place.FPS * 10)
+    # Drift from right to left, slower than a full pass across the clip.
+    speed = span / ((place.FPS * 6) * 4)
     for cx, cy, phase in banks:
         ox = (cx + 130 - index * speed) % span - 130
         for puff in range(6):
