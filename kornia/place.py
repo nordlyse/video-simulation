@@ -1,6 +1,6 @@
 """Place the extracted person on a chosen vector background.
 
-Scenes: volcano, arctic. The person frame is read only from the local ready folder.
+Scenes: volcano, arctic, grove. The person frame is read only from the local ready folder.
 """
 
 from pathlib import Path
@@ -1215,21 +1215,25 @@ def compose_frame(index, sprite, lobe_field, backdrop):
 
 
 def chosen_scene():
-    """volcano is the default. Pass arctic to stand on the polar ice instead."""
+    """volcano is the default. Pass arctic for polar ice, or grove for the meadow."""
     if len(sys.argv) > 1:
         name = sys.argv[1]
     else:
         name = os.environ.get("SCENE", "volcano")
     name = name.strip().lower()
-    if name not in ("volcano", "arctic"):
-        raise SystemExit("Use volcano or arctic.")
+    if name not in ("volcano", "arctic", "grove"):
+        raise SystemExit("Use volcano, arctic, or grove.")
     return name
 
 
 def main():
-    if chosen_scene() == "arctic":
+    scene = chosen_scene()
+    if scene == "arctic":
         import arctic
         return arctic.run_arctic()
+    if scene == "grove":
+        import grove
+        return grove.run_grove()
     ready.mkdir(parents=True, exist_ok=True)
     sprite = person_sprite(WIDTH, HEIGHT)
     rng = np.random.default_rng(3)
