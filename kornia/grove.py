@@ -51,9 +51,13 @@ def build_grove(grain):
 
     lay_hill(268, 34, np.array([78, 118, 62], np.float32), 0.96, 10, 0.4)
     lay_hill(304, 26, np.array([52, 96, 44], np.float32), 0.98, 8, 1.6)
-    add_far_wood(frame, grain)
     add_meadow(frame, grain)
     return np.clip(frame, 0, 255).astype(np.uint8)
+
+
+def wind_gust(index):
+    """The same gust that carries the clouds, the trees, and the grass."""
+    return 0.65 + 0.35 * np.sin(index * 0.22)
 
 
 def _box(cx, cy, rx, ry, pad=12):
@@ -72,13 +76,14 @@ def _over(frame, x0, y0, x1, y1, mask, tone):
     frame[y0:y1, x0:x1] = np.clip(roi * (1.0 - alpha) + tone * alpha, 0, 255).astype(np.uint8)
 
 
-def add_far_wood(frame, grain):
-    """Small distant crowns along the hills. Gaps keep the ridge in view."""
+def add_far_wood(frame, grain, index):
+    """Small distant crowns along the hills. They lean left with the clouds."""
     rng = np.random.default_rng(21)
     haze = np.array([62, 108, 70], np.float32)
     leaf = np.array([36, 86, 38], np.float32)
+    lean = -3.0 - 6.0 * (0.5 + 0.5 * np.sin(index * 0.22))
     for _ in range(28):
-        cx = float(rng.integers(-10, WIDTH + 10))
+        cx = float(rng.integers(-10, WIDTH + 10)) + lean
         base = 318.0 + float(rng.integers(-6, 8))
         height = float(rng.integers(22, 42))
         spread = float(rng.integers(14, 28))
@@ -157,7 +162,8 @@ def add_grove_clouds(frame, index):
     cover = np.zeros((HEIGHT, WIDTH), np.float32)
     banks = ((140, 62, 0.3), (470, 48, 1.2), (790, 74, 2.0), (300, 118, 0.8))
     span = WIDTH + 300
-    speed = span / ((place.FPS * 6) * 8)
+    # A clear slide from right to left. The trees and grass follow this wind.
+    speed = span / (place.FPS * 10)
     for cx, cy, phase in banks:
         ox = (cx + 130 - index * speed) % span - 130
         for puff in range(6):
@@ -224,9 +230,10 @@ def _paint_lobe(frame, grain, cx, cy, rx, ry, strength):
     _over(frame, x0, y0, x1, y1, mask, tone)
 
 
-def _paint_pine(frame, grain, x, base, height, spread):
+def _paint_pine(frame, grain, x, base, height, spread, lean):
     """A tapered crown. The tip stays narrow and the lower boughs widen."""
     _paint_trunk(frame, x, base, height * 0.34, max(4.0, spread * 0.08))
+    x = x + lean
     top = base - height
     foot = base - height * 0.28
     x0, y0, x1, y1 = _box(x, (top + foot) * 0.5, spread, height * 0.4, 10)
@@ -255,12 +262,12 @@ def _paint_pine(frame, grain, x, base, height, spread):
         _paint_lobe(frame, grain, x - spread * 0.06, top + height * oy, spread * scale, height * 0.09, 0.72)
 
 
-def _tree(frame, grain, x, base, height, spread, kind):
+def _tree(frame, grain, x, base, height, spread, kind, lean):
     """One tree. Broadleaf for the grove, a narrower crown farther back."""
     shade = np.zeros(frame.shape[:2], np.float32)
     cv2.ellipse(
         shade,
-        (int(x + 10), int(base + 4)),
+        (int(x + 10 + lean * 0.4), int(base + 4)),
         (max(10, int(spread * 0.55)), max(4, int(spread * 0.12))),
         0,
         0,
@@ -271,7 +278,7 @@ def _tree(frame, grain, x, base, height, spread, kind):
     shade = cv2.GaussianBlur(shade, (0, 0), 5)
     frame[:] = np.clip(frame.astype(np.float32) * (1.0 - shade[..., None] * 0.28), 0, 255).astype(np.uint8)
     if kind == "pine":
-        _paint_pine(frame, grain, x, base, height, spread)
+        _paint_pine(frame, grain, x, base, height, spread, lean)
         return
     _paint_trunk(frame, x, base, height * 0.42, max(5.0, spread * 0.09))
     crown_y = base - height * 0.62
@@ -287,10 +294,12 @@ def _tree(frame, grain, x, base, height, spread, kind):
         (0.02, 0.02, 0.34, 0.22, 0.88),
     )
     for ox, oy, rx, ry, amount in lobes:
+        # Higher lobes travel farther, so the crown leans with the wind.
+        reach = np.clip(0.45 - oy, 0.35, 1.0)
         _paint_lobe(
             frame,
             grain,
-            x + ox * spread,
+            x + ox * spread + lean * reach,
             crown_y + oy * height,
             rx * spread,
             ry * height,
@@ -298,7 +307,7 @@ def _tree(frame, grain, x, base, height, spread, kind):
         )
 
 
-def add_trees(frame, grain):
+def add_trees(frame, grain, index):
     """Near trees on the left and a few crowns behind the meadow."""
     trees = (
         (78, 492, 292, 176, "near"),
@@ -309,12 +318,15 @@ def add_trees(frame, grain):
         (910, 424, 156, 96, "near"),
     )
     for x, base, height, spread, kind in trees:
-        _tree(frame, grain, x, base, height, spread, kind)
+        # Crowns stay bent left, and the bend breathes with the cloud wind.
+        sway = 0.5 + 0.5 * np.sin(index * 0.22 + x * 0.01)
+        lean = -(10.0 + 18.0 * sway) * (height / 220.0)
+        _tree(frame, grain, x, base, height, spread, kind, lean)
 
 
 def sway_meadow(frame, index):
     """Blades lean left with the same wind that carries the clouds."""
-    gust = 0.65 + 0.35 * np.sin(index * 0.22)
+    gust = wind_gust(index)
     grass = np.random.default_rng(13)
     count = 1600
     xs = grass.integers(0, WIDTH, size=count)
@@ -335,7 +347,7 @@ def sway_meadow(frame, index):
         top = max(int(MEADOW) + 4, y - int(heights[blade]))
         reach = (y - top) / 26.0
         wave = np.sin(index * 0.22 + x * 0.02)
-        shift = (-8.0 * gust + wave * 4.5) * reach + int(leans[blade]) * 0.35
+        shift = (-13.0 * gust + wave * 5.0) * reach + int(leans[blade]) * 0.35
         mid_y = (y + top) // 2
         mid_x = int(np.clip(x + shift * 0.35, 0, WIDTH - 1))
         tip_x = int(np.clip(x + shift, 0, WIDTH - 1))
@@ -363,7 +375,8 @@ def compose_grove(index, sprite, grain, backdrop):
     frame = backdrop.copy()
     add_sun(frame)
     add_grove_clouds(frame, index)
-    add_trees(frame, grain)
+    add_far_wood(frame, grain, index)
+    add_trees(frame, grain, index)
     sway_meadow(frame, index)
     placed = False
     if sprite is not None:
