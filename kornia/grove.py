@@ -56,7 +56,7 @@ def build_grove(grain):
 
 
 def wind_gust(index):
-    """The same gust that carries the clouds, the trees, and the grass."""
+    """The same gust that carries the clouds, trees, leaves, and grass."""
     return 0.65 + 0.35 * np.sin(index * 0.22)
 
 
@@ -285,9 +285,18 @@ def _paint_leaf(frame, x, y, size, tilt, fold, color, opacity):
     _over(frame, x0, y0, x1, y1, mask * opacity, color * light[..., None])
 
 
+def _wind_push(start, flight):
+    """Accumulate wind pressure since release, even across the clip boundary."""
+    frames = flight * place.FPS
+    steps = np.arange(frames)
+    gusts = wind_gust((start + steps) % place.FRAMES)
+    return np.sum(gusts ** 2 * np.minimum(1.0, frames - steps)) / place.FPS
+
+
 def _falling_leaves(frame, index, x, base, height, spread):
     """Stagger releases through the clip, then let each leaf settle in the grass."""
     rng = np.random.default_rng(x)
+    gust = wind_gust(index % place.FRAMES)
     colors = ((34, 166, 108), (28, 148, 68), (30, 182, 198), (38, 174, 136))
     count = round(spread * place.CLIP_SECONDS / 64)
     for i, (delay, side, level, hang, phase, scale) in enumerate(rng.random((count, 6))):
@@ -301,17 +310,20 @@ def _falling_leaves(frame, index, x, base, height, spread):
         origin = x + (side - 0.5) * (1.36 - 0.44 * level) * spread
         origin += (0.35 + 0.44 * level) * _tree_lean(x, height, start)
         drop = height * (0.48 + 0.50 * level)
-        progress = min(1.0, age / duration)
+        # Stop accumulating drift on landing. A lull slows the leaf without pulling it back.
+        flight = min(age, duration)
+        progress = flight / duration
+        push = _wind_push(start, flight)
         phase *= 2 * np.pi
-        flutter = phase + min(age, duration) * (3.2 + 1.6 * scale)
-        drift = (0.24 + 0.36 * wind_gust(start)) * progress
-        sway = 0.11 * (np.sin(flutter) - np.sin(phase))
+        flutter = phase + flight * (2.4 + 1.2 * scale) + 2.1 * push
+        drift = (0.52 + 0.18 * hang) * push
+        sway = 0.085 * (np.sin(flutter) - np.sin(phase))
         px = origin + spread * (sway - drift)
         py = base - drop + (drop + height * 0.04) * progress
-        py += height * 0.018 * np.sin(2 * flutter) * np.sin(np.pi * progress)
+        py += height * (0.018 * np.sin(2 * flutter) - 0.09 * gust ** 2) * np.sin(np.pi * progress)
 
         size = (3.0 + height * 0.02) * (0.8 + 0.35 * scale)
-        tilt = 1.1 * np.cos(flutter) * min(1.0, (1.0 - progress) * 6)
+        tilt = (1.1 * np.cos(flutter) - 0.4 * gust) * min(1.0, (1.0 - progress) * 6)
         fold = 0.33 + 0.13 * np.sin(1.5 * flutter)
         opacity = min(1.0, age * 4, duration + 1.0 - age)
         _paint_leaf(frame, px, py, size, tilt, fold, colors[i % len(colors)], opacity)

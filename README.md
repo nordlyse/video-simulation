@@ -36,7 +36,7 @@ The erupting volcano is a vector scene. A wide cone with ridges and gullies stan
 
 A second background is the north pole. The same local person stands on a sheet of ice in the ocean, with one large glacier and smaller ice farther back. Pale clouds drift from right to left, and the open water rolls in two waves that travel the same way, the second behind the first. Snow drifts across the cold sky. Where the flakes land on the ice, small piles grow slowly through the clip. Nothing about the person frame leaves the machine. Run `python /app/place.py arctic` to use it. The result is `frames/ready/arctic.mp4`. `python /app/place.py volcano` keeps the eruption.
 
-A third background is a sunny grove. The same local person stands on a green meadow, with trees and a far wood behind, under a blue sky. A sun sits in the upper left, and white clouds drift from right to left. The trees and the meadow grass lean left with that same wind. Leaves flutter down from the broadleaf trees and drift left before settling in the grass. Nothing about the person frame leaves the machine. Run `python /app/place.py grove` to use it. The result is `frames/ready/grove.mp4`.
+A third background is a sunny grove. The same local person stands on a green meadow, with trees and a far wood behind, under a blue sky. A sun sits in the upper left, and white clouds drift from right to left. The trees and the meadow grass lean left with that same wind. Gusts lift the falling leaves and sweep them left. As the wind eases, they flutter down into the grass. Nothing about the person frame leaves the machine. Run `python /app/place.py grove` to use it. The result is `frames/ready/grove.mp4`.
 
 The local camera app is separate from Compose. It uses PyObjC 13.0, which is MIT:
 
