@@ -262,8 +262,64 @@ def _paint_pine(frame, grain, x, base, height, spread, lean):
         _paint_lobe(frame, grain, x - spread * 0.06, top + height * oy, spread * scale, height * 0.09, 0.72)
 
 
-def _tree(frame, grain, x, base, height, spread, kind, lean):
+def _tree_lean(x, height, index):
+    """Crowns stay bent left, and the bend breathes with the cloud wind."""
+    sway = 0.5 + 0.5 * np.sin(index * 0.22 + x * 0.01)
+    return -(10.0 + 18.0 * sway) * (height / 220.0)
+
+
+def _paint_leaf(frame, x, y, size, tilt, fold, color, opacity):
+    """A pointed blade with a sunlit half and a narrow central vein."""
+    x0, y0, x1, y1 = _box(x, y, size, size, 2)
+    if x0 >= x1 or y0 >= y1:
+        return
+    dy, dx = np.ogrid[y0:y1, x0:x1]
+    dx, dy = dx - x, dy - y
+    c, s = np.cos(tilt), np.sin(tilt)
+    along = (dx * c + dy * s) / size
+    across = dy * c - dx * s
+    half = size * fold * (1.0 - along ** 2)
+    mask = np.clip(half - np.abs(across) + 0.5, 0, 1)
+    vein = np.maximum(0, 1.0 - np.abs(across))
+    light = 0.78 + 0.22 * (across < 0) + 0.24 * vein
+    _over(frame, x0, y0, x1, y1, mask * opacity, color * light[..., None])
+
+
+def _falling_leaves(frame, index, x, base, height, spread):
+    """Stagger releases through the clip, then let each leaf settle in the grass."""
+    rng = np.random.default_rng(x)
+    colors = ((34, 166, 108), (28, 148, 68), (30, 182, 198), (38, 174, 136))
+    count = round(spread * place.CLIP_SECONDS / 64)
+    for i, (delay, side, level, hang, phase, scale) in enumerate(rng.random((count, 6))):
+        start = (i + delay) * place.FRAMES / count
+        age = (index - start) % place.FRAMES / place.FPS
+        duration = 2.8 + 1.5 * hang
+        if age >= duration + 1.0:
+            continue
+
+        # Higher branches are narrower and lean farther at the moment of release.
+        origin = x + (side - 0.5) * (1.36 - 0.44 * level) * spread
+        origin += (0.35 + 0.44 * level) * _tree_lean(x, height, start)
+        drop = height * (0.48 + 0.50 * level)
+        progress = min(1.0, age / duration)
+        phase *= 2 * np.pi
+        flutter = phase + min(age, duration) * (3.2 + 1.6 * scale)
+        drift = (0.24 + 0.36 * wind_gust(start)) * progress
+        sway = 0.11 * (np.sin(flutter) - np.sin(phase))
+        px = origin + spread * (sway - drift)
+        py = base - drop + (drop + height * 0.04) * progress
+        py += height * 0.018 * np.sin(2 * flutter) * np.sin(np.pi * progress)
+
+        size = (3.0 + height * 0.02) * (0.8 + 0.35 * scale)
+        tilt = 1.1 * np.cos(flutter) * min(1.0, (1.0 - progress) * 6)
+        fold = 0.33 + 0.13 * np.sin(1.5 * flutter)
+        opacity = min(1.0, age * 4, duration + 1.0 - age)
+        _paint_leaf(frame, px, py, size, tilt, fold, colors[i % len(colors)], opacity)
+
+
+def _tree(frame, grain, x, base, height, spread, kind, index):
     """One tree. Broadleaf for the grove, a narrower crown farther back."""
+    lean = _tree_lean(x, height, index)
     shade = np.zeros(frame.shape[:2], np.float32)
     cv2.ellipse(
         shade,
@@ -305,6 +361,7 @@ def _tree(frame, grain, x, base, height, spread, kind, lean):
             ry * height,
             amount,
         )
+    _falling_leaves(frame, index, x, base, height, spread)
 
 
 def add_trees(frame, grain, index):
@@ -318,10 +375,7 @@ def add_trees(frame, grain, index):
         (910, 424, 156, 96, "near"),
     )
     for x, base, height, spread, kind in trees:
-        # Crowns stay bent left, and the bend breathes with the cloud wind.
-        sway = 0.5 + 0.5 * np.sin(index * 0.22 + x * 0.01)
-        lean = -(10.0 + 18.0 * sway) * (height / 220.0)
-        _tree(frame, grain, x, base, height, spread, kind, lean)
+        _tree(frame, grain, x, base, height, spread, kind, index)
 
 
 def sway_meadow(frame, index):
