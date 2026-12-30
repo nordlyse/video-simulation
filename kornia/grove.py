@@ -412,7 +412,7 @@ def _falling_leaves(frame, index, x, base, height, spread, wet):
             _paint_leaf(frame, px, py, size, tilt, fold, color, opacity)
 
 
-def _drop_apple(x, y, ground, height, velocity, age):
+def _drop_fruit(x, y, ground, height, velocity, age):
     """Carry the branch velocity into a fall and one small, damped bounce."""
     distance = ground - y
     flight = np.sqrt(distance / height)
@@ -458,7 +458,44 @@ def _paint_apple(frame, x, y, radius, side, tilt=0.0, ground=None):
     _over(frame, x0, y0, x1, y1, mask, tone)
 
 
-def _tree(frame, grain, x, base, height, spread, kind, index, apples):
+def _paint_cherries(frame, x, y, radius, side, tilt=0.0, ground=None):
+    """Two glossy cherries hanging from a single fork, even as they fall."""
+    x0, y0, x1, y1 = _box(x, y, 3 * radius, 3.6 * radius, 2)
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    dx, dy = (xx - x) / radius, (yy - y) / radius
+    angle = 0.14 * side + 0.35 * tilt
+    c, s = np.cos(angle), np.sin(angle)
+    nx, ny = dx * c + dy * s, dy * c - dx * s
+
+    # The stems meet at the leaf and bow out toward the two berries.
+    t = np.clip((ny + 2.9) / 2.9, 0, 1)
+    fork = 1.15 * t + 0.85 * t * (1 - t)
+    stems = np.clip(1.25 - np.abs(np.abs(nx) - fork) * radius, 0, 1)
+    stems *= (ny > -3) & (ny < 0)
+    _over(frame, x0, y0, x1, y1, stems, (37, 167, 145))
+    _paint_leaf(
+        frame, x + radius * (2.9 * s + side * 0.68 * c),
+        y + radius * (side * 0.68 * s - 2.9 * c),
+        radius * 0.95, angle - side * 0.34, 0.4, (29, 175, 98), 1.0,
+    )
+
+    for offset in (-1.15, 1.15):
+        u, v = dx - offset * c, dy - offset * s
+        if ground is None:
+            shadow = np.clip(1.4 - np.hypot(u - 0.23, v - 0.3), 0, 1)
+        else:
+            contact = (yy - ground) / radius - 0.9 - offset * s
+            shadow = np.clip(1.3 - np.hypot(u - 0.1, 3 * contact), 0, 1)
+        _over(frame, x0, y0, x1, y1, shadow * 0.5, (8, 24, 12))
+        mask = np.clip((1 - np.hypot(u, v)) * radius + 0.5, 0, 1)
+        light = np.clip(0.65 - 0.4 * u - 0.45 * v, 0, 1)
+        shine = np.exp(-18 * ((u + 0.38) ** 2 + (v + 0.42) ** 2))
+        tone = (35, 5, 97) + light[..., None] * (31, 22, 135)
+        tone += shine[..., None] * (149, 174, 36)
+        _over(frame, x0, y0, x1, y1, mask, tone)
+
+
+def _tree(frame, grain, x, base, height, spread, kind, index, fruit):
     """One tree. Broadleaf for the grove, a narrower crown farther back."""
     lean = _tree_lean(x, height, index)
     shade = np.zeros(frame.shape[:2], np.float32)
@@ -499,7 +536,8 @@ def _tree(frame, grain, x, base, height, spread, kind, index, apples):
     for ox, oy, rx, ry, amount in lobes:
         px, py = branch(ox, oy)
         _paint_lobe(frame, grain, px, py, rx * spread, ry * height, amount)
-    for ox, oy, scale, drop in apples:
+    paint_fruit = _paint_cherries if kind == "cherry" else _paint_apple
+    for ox, oy, scale, drop in fruit:
         radius = spread * scale
         tilt, ground = 0.0, None
         # Use the full clip clock, not the repeating leaf or camera cycle.
@@ -510,10 +548,10 @@ def _tree(frame, grain, x, base, height, spread, kind, index, apples):
             previous, _ = branch(ox, oy, _tree_lean(x, height, release - 1))
             velocity = (px - previous) * place.FPS
             ground = base + offset * radius
-            px, py, tilt = _drop_apple(px, py, ground, height, velocity, index / place.FPS - seconds)
+            px, py, tilt = _drop_fruit(px, py, ground, height, velocity, index / place.FPS - seconds)
         else:
             px, py = branch(ox, oy)
-        _paint_apple(frame, px, py, radius, 1 if ox > 0 else -1, tilt, ground)
+        paint_fruit(frame, px, py, radius, 1 if ox > 0 else -1, tilt, ground)
 
 
 def add_trees(frame, grain, index, wet):
@@ -529,17 +567,26 @@ def add_trees(frame, grain, index, wet):
         (-0.12, -0.27, 0.062, None), (0.31, -0.11, 0.069, (6.25, 1.0)),
         (-0.37, 0.01, 0.071, None), (0.02, 0.16, 0.066, None),
     )
-    trees = (
-        (78, 492, 292, 176, "near", near_apples),
-        (228, 458, 214, 132, "near", ()),
-        (372, 430, 168, 92, "pine", ()),
-        (508, 418, 142, 86, "near", river_apples),
-        (628, 410, 118, 68, "pine", ()),
-        (910, 424, 156, 96, "near", ()),
+    near_cherries = (
+        (-0.045, -0.31, 0.045, None), (0.28, -0.15, 0.047, None),
+        (-0.37, -0.105, 0.047, (4.25, 1.6)), (-0.09, 0.065, 0.046, None),
+        (0.18, 0.2, 0.05, (10.5, 0.2)),
     )
-    for x, base, height, spread, kind, apples in trees:
-        _tree(frame, grain, x, base, height, spread, kind, index, apples)
-        if kind == "near":
+    far_cherries = (
+        (-0.06, -0.27, 0.05, None), (0.31, -0.055, 0.053, (14.0, 1.6)),
+        (-0.38, -0.025, 0.052, (1.0, 1.0)), (0.04, 0.18, 0.055, None),
+    )
+    trees = (
+        (78, 492, 292, 176, "apple", near_apples),
+        (228, 458, 214, 132, "cherry", near_cherries),
+        (372, 430, 168, 92, "pine", ()),
+        (508, 418, 142, 86, "apple", river_apples),
+        (628, 410, 118, 68, "pine", ()),
+        (910, 424, 156, 96, "cherry", far_cherries),
+    )
+    for x, base, height, spread, kind, fruit in trees:
+        _tree(frame, grain, x, base, height, spread, kind, index, fruit)
+        if kind != "pine":
             _falling_leaves(frame, index, x, base, height, spread, wet)
 
 
