@@ -13,6 +13,11 @@ HEIGHT = place.HEIGHT
 HORIZON = 318.0
 MEADOW = 392.0
 SUN = (168.0, 86.0)
+RIVER_TOP = int(MEADOW) - 32
+RIVER_LENGTH = HEIGHT - 1 - RIVER_TOP
+RIVER_WAVENUMBER = 106.0
+# Twelve ripple crests pass a fixed point in one clip.
+RIVER_SPEED = 12 * 2 * np.pi / (RIVER_WAVENUMBER * place.CLIP_SECONDS)
 
 
 def build_grove(grain):
@@ -127,13 +132,18 @@ def add_meadow(frame, grain):
     frame[:] = np.clip(base * (1 - alpha) + tone * alpha, 0, 255).astype(np.uint8)
 
 
-def add_river(frame, grain, index):
-    """Paint a winding stream from the distant trees to the foreground."""
-    y0 = int(MEADOW) - 32
-    depth = np.linspace(0, 1, HEIGHT - y0, dtype=np.float32)[:, None]
-    # Compress the bends in the distance and pass to the right of the pine.
+def _river_path(depth):
+    """Water and floating leaves share the same perspective and bends."""
     along = np.log1p(1.8 * depth)
     center = 463 - 165 * depth + (23 + 60 * depth) * np.cos(12 * along)
+    return along, center
+
+
+def add_river(frame, grain, index):
+    """Paint a winding stream from the distant trees to the foreground."""
+    y0 = RIVER_TOP
+    depth = np.linspace(0, 1, HEIGHT - y0, dtype=np.float32)[:, None]
+    along, center = _river_path(depth)
     # Widen the horizontal span where the current runs across the frame.
     half = (5 + 46 * depth ** 1.4) * np.hypot(1, 0.24 * np.gradient(center, axis=0))
     x0 = int(np.min(center - half)) - 12
@@ -150,7 +160,8 @@ def add_river(frame, grain, index):
 
     # Broken sky reflections travel downstream, farther per frame up close.
     phase = 2 * np.pi * index / place.FRAMES
-    wave = np.sin(106 * along - 12 * phase + 0.5 * np.sin(0.12 * xx + 22 * along) + noise)
+    current = along - RIVER_SPEED * index / place.FPS
+    wave = np.sin(RIVER_WAVENUMBER * current + 0.5 * np.sin(0.12 * xx + 22 * along) + noise)
     flecks = np.cos(0.18 * (xx - center) + 61 * along - 7 * phase + 3 * noise)
     glint = np.clip(5 * (wave - 0.8), 0, 1) * np.clip(0.3 + flecks, 0, 1)
     light = np.clip(inset / (half * 0.65), 0, 1) * (0.38 + 0.5 * depth)
@@ -332,8 +343,38 @@ def _wind_push(start, flight):
     return np.sum(gusts ** 2 * np.minimum(1.0, frames - steps)) / place.FPS
 
 
-def _falling_leaves(frame, index, x, base, height, spread):
-    """Stagger releases through the clip, then let each leaf settle in the grass."""
+def _float_leaf(frame, wet, x, y, seconds, size, fold, color, phase):
+    """Leave a ripple at touchdown and follow the current from that exact spot."""
+    if seconds < 0.75:
+        t = seconds / 0.75
+        radius = size * (0.6 + 2.2 * t)
+        x0, y0, x1, y1 = _box(x, y, radius, radius * 0.4, 2)
+        yy, xx = np.ogrid[y0:y1, x0:x1]
+        ring = np.clip(1.6 - np.abs(np.hypot(xx - x, 2.5 * (yy - y)) - radius), 0, 1)
+        ring *= wet[y0:y1, x0:x1] * (1 - t) * 0.7
+        _over(frame, x0, y0, x1, y1, ring, np.array([255, 242, 189], np.float32))
+
+    # Advance in the same space as the ripples, not in screen pixels.
+    along, entry = _river_path((y - RIVER_TOP) / RIVER_LENGTH)
+    travel = seconds * RIVER_SPEED * (1.12 + 0.04 * np.cos(phase))
+    depth = np.expm1(along + travel) / 1.8
+    py = RIVER_TOP + depth * RIVER_LENGTH
+    size *= np.exp(travel)
+    if py - size >= HEIGHT:
+        return
+
+    _, center = _river_path(depth)
+    settle = 1 - np.exp(-1.5 * seconds)
+    drift = (3 + 6 * depth) * np.sin(phase + 0.9 * seconds)
+    px = center + (x - entry) * (1 - 0.35 * settle) + drift * settle
+    tilt = 0.55 * np.sin(phase + 1.4 * seconds) * settle
+    fold += (0.36 - fold) * settle
+    _paint_leaf(frame, px, py + 1.3, size, tilt, fold, (49, 58, 18), 0.55)
+    _paint_leaf(frame, px, py, size, tilt, fold, color, 1.0)
+
+
+def _falling_leaves(frame, index, x, base, height, spread, wet):
+    """Stagger releases, then let each leaf settle on land or drift downstream."""
     rng = np.random.default_rng(x)
     gust = wind_gust(index % place.FRAMES)
     colors = ((34, 166, 108), (28, 148, 68), (30, 182, 198), (38, 174, 136))
@@ -342,8 +383,7 @@ def _falling_leaves(frame, index, x, base, height, spread):
         start = (i + delay) * place.FRAMES / count
         age = (index - start) % place.FRAMES / place.FPS
         duration = 2.8 + 1.5 * hang
-        if age >= duration + 1.0:
-            continue
+        since_landing = age - duration
 
         # Higher branches are narrower and lean farther at the moment of release.
         origin = x + (side - 0.5) * (1.36 - 0.44 * level) * spread
@@ -364,8 +404,12 @@ def _falling_leaves(frame, index, x, base, height, spread):
         size = (3.0 + height * 0.02) * (0.8 + 0.35 * scale)
         tilt = (1.1 * np.cos(flutter) - 0.4 * gust) * min(1.0, (1.0 - progress) * 6)
         fold = 0.33 + 0.13 * np.sin(1.5 * flutter)
-        opacity = min(1.0, age * 4, duration + 1.0 - age)
-        _paint_leaf(frame, px, py, size, tilt, fold, colors[i % len(colors)], opacity)
+        color = colors[i % len(colors)]
+        if since_landing >= 0 and 0 <= round(px) < WIDTH and wet[round(py), round(px)]:
+            _float_leaf(frame, wet, px, py, since_landing, size, fold, color, phase)
+        elif since_landing < 1.0:
+            opacity = min(1.0, age * 4, 1.0 - since_landing)
+            _paint_leaf(frame, px, py, size, tilt, fold, color, opacity)
 
 
 def _tree(frame, grain, x, base, height, spread, kind, index):
@@ -412,10 +456,9 @@ def _tree(frame, grain, x, base, height, spread, kind, index):
             ry * height,
             amount,
         )
-    _falling_leaves(frame, index, x, base, height, spread)
 
 
-def add_trees(frame, grain, index):
+def add_trees(frame, grain, index, wet):
     """Near trees on the left and a few crowns behind the meadow."""
     trees = (
         (78, 492, 292, 176, "near"),
@@ -427,6 +470,8 @@ def add_trees(frame, grain, index):
     )
     for x, base, height, spread, kind in trees:
         _tree(frame, grain, x, base, height, spread, kind, index)
+        if kind == "near":
+            _falling_leaves(frame, index, x, base, height, spread, wet)
 
 
 def sway_meadow(frame, index, wet):
@@ -482,7 +527,7 @@ def compose_grove(index, sprite, grain, backdrop):
     add_grove_clouds(frame, index)
     add_far_wood(frame, grain, index)
     wet = add_river(frame, grain, index)
-    add_trees(frame, grain, index)
+    add_trees(frame, grain, index, wet)
     sway_meadow(frame, index, wet)
     placed = False
     if sprite is not None:
