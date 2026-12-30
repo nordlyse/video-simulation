@@ -34,7 +34,7 @@ A slow sheet of lava spreads from the summit. Its dark crust breaks around a mol
 
 **Arctic.** The person stands on an ice floe in front of one large glacier and smaller, more distant icebergs. Pale clouds and two successive waves travel from right to left. Small snowdrifts grow where flakes land on the ice.
 
-**Grove.** The sun sits in the upper left above a green meadow and a distant wood. Ripples carry glints of light downstream as grass leans over the banks. Leaves break away from the broadleaf trees, not the pines. Gusts lift them and sweep them left. Leaves that land on the meadow settle in the grass. Those that hit the water send out a small ripple and float around the bends toward the foreground.
+**Grove.** The sun sits in the upper left above a green meadow and a distant wood. Red apples sway with the branches of the large tree on the left and a smaller tree by the river. Ripples carry glints of light downstream as grass leans over the banks. Leaves break away from the broadleaf trees, not the pines. Gusts lift them and sweep them left. Leaves that land on the meadow settle in the grass. Those that hit the water send out a small ripple and float around the bends toward the foreground.
 
 </details>
 

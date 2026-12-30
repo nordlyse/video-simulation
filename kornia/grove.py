@@ -412,7 +412,33 @@ def _falling_leaves(frame, index, x, base, height, spread, wet):
             _paint_leaf(frame, px, py, size, tilt, fold, color, opacity)
 
 
-def _tree(frame, grain, x, base, height, spread, kind, index):
+def _paint_apple(frame, x, y, radius, side):
+    """A red apple with a short stem, a leaf and sunlight from the upper left."""
+    x0, y0, x1, y1 = _box(x, y, radius * 1.6, radius * 1.6, 2)
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    nx, ny = (xx - x) / radius, (yy - y) / radius
+    shadow = np.clip(1.4 - np.hypot(nx - 0.22, ny - 0.28), 0, 1)
+    _over(frame, x0, y0, x1, y1, shadow * 0.45, (8, 24, 12))
+    stem = np.clip(1.3 - np.abs(nx + side * (ny + 0.7) * 0.35) * radius, 0, 1)
+    stem *= (ny > -1.45) & (ny < -0.5)
+    _over(frame, x0, y0, x1, y1, stem, (35, 69, 103))
+    _paint_leaf(
+        frame, x - side * radius * 0.4, y - radius * 1.24,
+        radius * 0.57, side * 0.44, 0.42, (34, 165, 90), 1.0,
+    )
+
+    # Taper the base and dip the shoulders around the stem.
+    dip = 0.22 * np.exp(-14 * nx ** 2)
+    dist = np.hypot(nx * (1 + 0.18 * ny), ny * (1.04 + dip))
+    mask = np.clip((1 - dist) * radius + 0.5, 0, 1)
+    light = np.clip(0.65 - 0.42 * nx - 0.46 * ny, 0, 1)
+    shine = np.exp(-((nx + 0.43) ** 2 * 35 + (ny + 0.43) ** 2 * 21))
+    tone = (23, 20, 124) + light[..., None] * (12, 38, 118)
+    tone += shine[..., None] * (115, 132, 30)
+    _over(frame, x0, y0, x1, y1, mask, tone)
+
+
+def _tree(frame, grain, x, base, height, spread, kind, index, apples):
     """One tree. Broadleaf for the grove, a narrower crown farther back."""
     lean = _tree_lean(x, height, index)
     shade = np.zeros(frame.shape[:2], np.float32)
@@ -444,32 +470,42 @@ def _tree(frame, grain, x, base, height, spread, kind, index):
         (0.44, -0.08, 0.3, 0.2, 0.84),
         (0.02, 0.02, 0.34, 0.22, 0.88),
     )
-    for ox, oy, rx, ry, amount in lobes:
+
+    def branch(ox, oy):
         # Higher lobes travel farther, so the crown leans with the wind.
         reach = np.clip(0.45 - oy, 0.35, 1.0)
-        _paint_lobe(
-            frame,
-            grain,
-            x + ox * spread + lean * reach,
-            crown_y + oy * height,
-            rx * spread,
-            ry * height,
-            amount,
-        )
+        return x + ox * spread + lean * reach, crown_y + oy * height
+
+    for ox, oy, rx, ry, amount in lobes:
+        px, py = branch(ox, oy)
+        _paint_lobe(frame, grain, px, py, rx * spread, ry * height, amount)
+    for ox, oy, scale in apples:
+        px, py = branch(ox, oy)
+        _paint_apple(frame, px, py, spread * scale, 1 if ox > 0 else -1)
 
 
 def add_trees(frame, grain, index, wet):
     """Near trees on the left and a few crowns behind the meadow."""
-    trees = (
-        (78, 492, 292, 176, "near"),
-        (228, 458, 214, 132, "near"),
-        (372, 430, 168, 92, "pine"),
-        (508, 418, 142, 86, "near"),
-        (628, 410, 118, 68, "pine"),
-        (910, 424, 156, 96, "near"),
+    # Fruit positions are relative to the crown, with radii scaled by its spread.
+    near_apples = (
+        (-0.04, -0.38, 0.051), (0.22, -0.26, 0.056), (-0.22, -0.17, 0.06),
+        (0.01, -0.08, 0.052), (0.21, 0.035, 0.063), (-0.16, 0.13, 0.058),
+        (0.12, 0.21, 0.061),
     )
-    for x, base, height, spread, kind in trees:
-        _tree(frame, grain, x, base, height, spread, kind, index)
+    river_apples = (
+        (-0.12, -0.27, 0.062), (0.31, -0.11, 0.069),
+        (-0.37, 0.01, 0.071), (0.02, 0.16, 0.066),
+    )
+    trees = (
+        (78, 492, 292, 176, "near", near_apples),
+        (228, 458, 214, 132, "near", ()),
+        (372, 430, 168, 92, "pine", ()),
+        (508, 418, 142, 86, "near", river_apples),
+        (628, 410, 118, 68, "pine", ()),
+        (910, 424, 156, 96, "near", ()),
+    )
+    for x, base, height, spread, kind, apples in trees:
+        _tree(frame, grain, x, base, height, spread, kind, index, apples)
         if kind == "near":
             _falling_leaves(frame, index, x, base, height, spread, wet)
 
