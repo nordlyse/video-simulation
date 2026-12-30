@@ -3,6 +3,8 @@
 The person frame stays on this machine. This module only paints the background.
 """
 
+from functools import partial
+
 import cv2
 import numpy as np
 
@@ -425,8 +427,8 @@ def _drop_fruit(x, y, ground, height, velocity, age):
     return x, y, tilt
 
 
-def _paint_apple(frame, x, y, radius, side, tilt=0.0, ground=None):
-    """A red apple with a short stem, a leaf and sunlight from the upper left."""
+def _paint_apple(frame, x, y, radius, side, tilt=0.0, ground=None, *, green=False):
+    """An apple with a short stem, a leaf and sunlight from the upper left."""
     x0, y0, x1, y1 = _box(x, y, radius * 1.6, radius * 1.6, 2)
     yy, xx = np.ogrid[y0:y1, x0:x1]
     dx, dy = (xx - x) / radius, (yy - y) / radius
@@ -453,8 +455,13 @@ def _paint_apple(frame, x, y, radius, side, tilt=0.0, ground=None):
     mask = np.clip((1 - dist) * radius + 0.5, 0, 1)
     light = np.clip(0.65 - 0.42 * dx - 0.46 * dy, 0, 1)
     shine = np.exp(-((dx + 0.43) ** 2 * 35 + (dy + 0.43) ** 2 * 21))
-    tone = (23, 20, 124) + light[..., None] * (12, 38, 118)
-    tone += shine[..., None] * (115, 132, 30)
+    if green:
+        # Yellow-green highlights stand out against the darker foliage.
+        shade, sunlight, glint = (16, 99, 43), (25, 118, 122), (121, 40, 82)
+    else:
+        shade, sunlight, glint = (23, 20, 124), (12, 38, 118), (115, 132, 30)
+    tone = shade + light[..., None] * sunlight
+    tone += shine[..., None] * glint
     _over(frame, x0, y0, x1, y1, mask, tone)
 
 
@@ -536,8 +543,7 @@ def _tree(frame, grain, x, base, height, spread, kind, index, fruit):
     for ox, oy, rx, ry, amount in lobes:
         px, py = branch(ox, oy)
         _paint_lobe(frame, grain, px, py, rx * spread, ry * height, amount)
-    paint_fruit = _paint_cherries if kind == "cherry" else _paint_apple
-    for ox, oy, scale, drop in fruit:
+    for paint_fruit, ox, oy, scale, drop in fruit:
         radius = spread * scale
         tilt, ground = 0.0, None
         # Use the full clip clock, not the repeating leaf or camera cycle.
@@ -556,25 +562,31 @@ def _tree(frame, grain, x, base, height, spread, kind, index, fruit):
 
 def add_trees(frame, grain, index, wet):
     """Near trees on the left and a few crowns behind the meadow."""
-    # Crown coordinates, radius scale and optional (release second, ground offset in radii).
+    red = _paint_apple
+    green = partial(_paint_apple, green=True)
+    pair = _paint_cherries
+    # Painter, crown coordinates, radius scale and optional (release second, ground offset in radii).
     near_apples = (
-        (-0.04, -0.38, 0.051, None), (0.22, -0.26, 0.056, None),
-        (-0.22, -0.17, 0.06, None), (0.01, -0.08, 0.052, (12.5, 2.0)),
-        (0.21, 0.035, 0.063, (8.25, 0.4)), (-0.16, 0.13, 0.058, (2.25, 1.1)),
-        (0.12, 0.21, 0.061, None),
+        (red, -0.04, -0.38, 0.051, None), (red, 0.22, -0.26, 0.056, None),
+        (red, -0.22, -0.17, 0.06, None), (red, 0.01, -0.08, 0.052, (12.5, 2.0)),
+        (red, 0.21, 0.035, 0.063, (8.25, 0.4)), (red, -0.16, 0.13, 0.058, (2.25, 1.1)),
+        (red, 0.12, 0.21, 0.061, None),
+        (green, -0.06, -0.25, 0.053, None), (green, 0.22, -0.13, 0.055, None),
+        (green, -0.25, 0.0, 0.058, None), (green, -0.045, 0.20, 0.056, (11.5, 2.8)),
     )
     river_apples = (
-        (-0.12, -0.27, 0.062, None), (0.31, -0.11, 0.069, (6.25, 1.0)),
-        (-0.37, 0.01, 0.071, None), (0.02, 0.16, 0.066, None),
+        (red, -0.12, -0.27, 0.062, None), (red, 0.31, -0.11, 0.069, (6.25, 1.0)),
+        (red, -0.37, 0.01, 0.071, None), (red, 0.02, 0.16, 0.066, None),
+        (green, 0.03, -0.08, 0.066, None), (green, -0.17, 0.19, 0.068, (3.5, 1.2)),
     )
     near_cherries = (
-        (-0.045, -0.31, 0.045, None), (0.28, -0.15, 0.047, None),
-        (-0.37, -0.105, 0.047, (4.25, 1.6)), (-0.09, 0.065, 0.046, None),
-        (0.18, 0.2, 0.05, (10.5, 0.2)),
+        (pair, -0.045, -0.31, 0.045, None), (pair, 0.28, -0.15, 0.047, None),
+        (pair, -0.37, -0.105, 0.047, (4.25, 1.6)), (pair, -0.09, 0.065, 0.046, None),
+        (pair, 0.18, 0.2, 0.05, (10.5, 0.2)),
     )
     far_cherries = (
-        (-0.06, -0.27, 0.05, None), (0.31, -0.055, 0.053, (14.0, 1.6)),
-        (-0.38, -0.025, 0.052, (1.0, 1.0)), (0.04, 0.18, 0.055, None),
+        (pair, -0.06, -0.27, 0.05, None), (pair, 0.31, -0.055, 0.053, (14.0, 1.6)),
+        (pair, -0.38, -0.025, 0.052, (1.0, 1.0)), (pair, 0.04, 0.18, 0.055, None),
     )
     trees = (
         (78, 492, 292, 176, "apple", near_apples),
