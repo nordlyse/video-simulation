@@ -127,6 +127,45 @@ def add_meadow(frame, grain):
     frame[:] = np.clip(base * (1 - alpha) + tone * alpha, 0, 255).astype(np.uint8)
 
 
+def add_river(frame, grain, index):
+    """Paint a winding stream from the distant trees to the foreground."""
+    y0 = int(MEADOW) - 32
+    depth = np.linspace(0, 1, HEIGHT - y0, dtype=np.float32)[:, None]
+    # Compress the bends in the distance and pass to the right of the pine.
+    along = np.log1p(1.8 * depth)
+    center = 463 - 165 * depth + (23 + 60 * depth) * np.cos(12 * along)
+    # Widen the horizontal span where the current runs across the frame.
+    half = (5 + 46 * depth ** 1.4) * np.hypot(1, 0.24 * np.gradient(center, axis=0))
+    x0 = int(np.min(center - half)) - 12
+    x1 = int(np.max(center + half)) + 12
+    xx = np.arange(x0, x1, dtype=np.float32)
+    noise = grain[y0:, x0:x1] - 0.5
+    inset = half - np.abs(xx - center) + (4 + 12 * depth) * noise
+
+    # A narrow earthen bank shades the water along both edges.
+    fade = np.clip(depth * 12, 0, 1)
+    bank = np.clip((inset + 3 + 5 * depth) / 3, 0, 1)
+    earth = np.array([29, 65, 59], np.float32) * (1 + 0.5 * noise[..., None])
+    _over(frame, x0, y0, x1, HEIGHT, bank * fade, earth)
+
+    # Broken sky reflections travel downstream, farther per frame up close.
+    phase = 2 * np.pi * index / place.FRAMES
+    wave = np.sin(106 * along - 12 * phase + 0.5 * np.sin(0.12 * xx + 22 * along) + noise)
+    flecks = np.cos(0.18 * (xx - center) + 61 * along - 7 * phase + 3 * noise)
+    glint = np.clip(5 * (wave - 0.8), 0, 1) * np.clip(0.3 + flecks, 0, 1)
+    light = np.clip(inset / (half * 0.65), 0, 1) * (0.38 + 0.5 * depth)
+    shade = np.array([73, 89, 38], np.float32)
+    sky = np.array([212, 168, 72], np.float32)
+    water = shade + (sky - shade) * light[..., None]
+    water += (9 * wave + 18 * noise)[..., None]
+    water += np.array([66, 94, 130], np.float32) * (glint * light)[..., None]
+    _over(frame, x0, y0, x1, HEIGHT, np.clip(inset / 2, 0, 1) * fade, water)
+
+    wet = np.zeros((HEIGHT, WIDTH), bool)
+    wet[y0:, x0:x1] = inset > 0
+    return wet
+
+
 def add_sun(frame):
     """A bright sun in the upper left, with a soft halo."""
     cx, cy, radius = int(SUN[0]), int(SUN[1]), 28
@@ -390,8 +429,8 @@ def add_trees(frame, grain, index):
         _tree(frame, grain, x, base, height, spread, kind, index)
 
 
-def sway_meadow(frame, index):
-    """Blades lean left with the same wind that carries the clouds."""
+def sway_meadow(frame, index, wet):
+    """Blades rooted on land can lean over the river in the wind."""
     gust = wind_gust(index)
     grass = np.random.default_rng(13)
     count = 1600
@@ -407,7 +446,7 @@ def sway_meadow(frame, index):
         np.array([48, 142, 58], np.float32),
         np.array([32, 102, 40], np.float32),
     )
-    for blade in range(count):
+    for blade in np.flatnonzero(~wet[ys, xs]):
         x = int(xs[blade])
         y = int(ys[blade])
         top = max(int(MEADOW) + 4, y - int(heights[blade]))
@@ -442,8 +481,9 @@ def compose_grove(index, sprite, grain, backdrop):
     add_sun(frame)
     add_grove_clouds(frame, index)
     add_far_wood(frame, grain, index)
+    wet = add_river(frame, grain, index)
     add_trees(frame, grain, index)
-    sway_meadow(frame, index)
+    sway_meadow(frame, index, wet)
     placed = False
     if sprite is not None:
         sx, sy, sw, sh = place.sprite_box(WIDTH, HEIGHT, sprite)

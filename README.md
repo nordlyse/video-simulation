@@ -23,7 +23,7 @@ Each scene runs for 16 seconds at 960 × 540 and 12 fps. The renderer writes a v
 | --- | --- | --- |
 | `volcano` (default) | Lava descends from the summit, spreads through the grass and melts the person from the side nearest the flow. The scene resets after eight seconds. | `volcano.mp4` |
 | `arctic` | Two waves roll past the glaciers. Snow drifts across the sky and piles up on the ice beneath the person. | `arctic.mp4` |
-| `grove` | Clouds drift left over a sunny meadow. Gusts bend the trees and grass, lift falling leaves and sweep them left. The leaves settle as the wind eases. | `grove.mp4` |
+| `grove` | A small river winds through a sunny meadow. Clouds drift left. Gusts bend the trees and grass, lift falling leaves and sweep them left. The leaves settle as the wind eases. | `grove.mp4` |
 
 <details>
 <summary>Scene details</summary>
@@ -34,7 +34,7 @@ A slow sheet of lava spreads from the summit. Its dark crust breaks around a mol
 
 **Arctic.** The person stands on an ice floe in front of one large glacier and smaller, more distant icebergs. Pale clouds and two successive waves travel from right to left. Small snowdrifts grow where flakes land on the ice.
 
-**Grove.** The sun sits in the upper left above a green meadow and a distant wood. Leaves break away from the broadleaf trees, not the pines. Each leaf responds to changing gusts throughout its fall and comes to rest behind the foreground grass.
+**Grove.** The sun sits in the upper left above a green meadow and a distant wood. Ripples carry glints of light downstream as grass leans over the banks. Leaves break away from the broadleaf trees, not the pines. Each leaf responds to changing gusts throughout its fall and comes to rest behind the foreground grass.
 
 </details>
 
