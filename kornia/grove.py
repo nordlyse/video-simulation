@@ -412,27 +412,47 @@ def _falling_leaves(frame, index, x, base, height, spread, wet):
             _paint_leaf(frame, px, py, size, tilt, fold, color, opacity)
 
 
-def _paint_apple(frame, x, y, radius, side):
+def _drop_apple(x, y, ground, height, velocity, age):
+    """Carry the branch velocity into a fall and one small, damped bounce."""
+    distance = ground - y
+    flight = np.sqrt(distance / height)
+    fall = min(1.0, age / flight)
+    bounce = np.clip((age - flight) / (0.45 * flight), 0, 1)
+    # Both progress values stop at one, so the resting pose stays fixed.
+    x += velocity * flight * (fall + 0.3 * bounce * (2 - bounce))
+    y += distance * (fall ** 2 - 0.2 * bounce * (1 - bounce))
+    tilt = np.clip(velocity * 0.04, -0.55, 0.55) * (fall + bounce)
+    return x, y, tilt
+
+
+def _paint_apple(frame, x, y, radius, side, tilt=0.0, ground=None):
     """A red apple with a short stem, a leaf and sunlight from the upper left."""
     x0, y0, x1, y1 = _box(x, y, radius * 1.6, radius * 1.6, 2)
     yy, xx = np.ogrid[y0:y1, x0:x1]
-    nx, ny = (xx - x) / radius, (yy - y) / radius
-    shadow = np.clip(1.4 - np.hypot(nx - 0.22, ny - 0.28), 0, 1)
+    dx, dy = (xx - x) / radius, (yy - y) / radius
+    if ground is None:
+        shadow = np.clip(1.4 - np.hypot(dx - 0.22, dy - 0.28), 0, 1)
+    else:
+        contact = (yy - ground) / radius - 0.9
+        shadow = np.clip(1.3 - np.hypot(dx - 0.1, 3 * contact), 0, 1)
     _over(frame, x0, y0, x1, y1, shadow * 0.45, (8, 24, 12))
+    c, s = np.cos(tilt), np.sin(tilt)
+    nx, ny = dx * c + dy * s, dy * c - dx * s
     stem = np.clip(1.3 - np.abs(nx + side * (ny + 0.7) * 0.35) * radius, 0, 1)
     stem *= (ny > -1.45) & (ny < -0.5)
     _over(frame, x0, y0, x1, y1, stem, (35, 69, 103))
     _paint_leaf(
-        frame, x - side * radius * 0.4, y - radius * 1.24,
-        radius * 0.57, side * 0.44, 0.42, (34, 165, 90), 1.0,
+        frame, x + radius * (1.24 * s - side * 0.4 * c),
+        y - radius * (1.24 * c + side * 0.4 * s),
+        radius * 0.57, tilt + side * 0.44, 0.42, (34, 165, 90), 1.0,
     )
 
     # Taper the base and dip the shoulders around the stem.
     dip = 0.22 * np.exp(-14 * nx ** 2)
     dist = np.hypot(nx * (1 + 0.18 * ny), ny * (1.04 + dip))
     mask = np.clip((1 - dist) * radius + 0.5, 0, 1)
-    light = np.clip(0.65 - 0.42 * nx - 0.46 * ny, 0, 1)
-    shine = np.exp(-((nx + 0.43) ** 2 * 35 + (ny + 0.43) ** 2 * 21))
+    light = np.clip(0.65 - 0.42 * dx - 0.46 * dy, 0, 1)
+    shine = np.exp(-((dx + 0.43) ** 2 * 35 + (dy + 0.43) ** 2 * 21))
     tone = (23, 20, 124) + light[..., None] * (12, 38, 118)
     tone += shine[..., None] * (115, 132, 30)
     _over(frame, x0, y0, x1, y1, mask, tone)
@@ -471,30 +491,43 @@ def _tree(frame, grain, x, base, height, spread, kind, index, apples):
         (0.02, 0.02, 0.34, 0.22, 0.88),
     )
 
-    def branch(ox, oy):
+    def branch(ox, oy, bend=lean):
         # Higher lobes travel farther, so the crown leans with the wind.
         reach = np.clip(0.45 - oy, 0.35, 1.0)
-        return x + ox * spread + lean * reach, crown_y + oy * height
+        return x + ox * spread + bend * reach, crown_y + oy * height
 
     for ox, oy, rx, ry, amount in lobes:
         px, py = branch(ox, oy)
         _paint_lobe(frame, grain, px, py, rx * spread, ry * height, amount)
-    for ox, oy, scale in apples:
-        px, py = branch(ox, oy)
-        _paint_apple(frame, px, py, spread * scale, 1 if ox > 0 else -1)
+    for ox, oy, scale, drop in apples:
+        radius = spread * scale
+        tilt, ground = 0.0, None
+        # Use the full clip clock, not the repeating leaf or camera cycle.
+        if drop is not None and index >= drop[0] * place.FPS:
+            seconds, offset = drop
+            release = seconds * place.FPS
+            px, py = branch(ox, oy, _tree_lean(x, height, release))
+            previous, _ = branch(ox, oy, _tree_lean(x, height, release - 1))
+            velocity = (px - previous) * place.FPS
+            ground = base + offset * radius
+            px, py, tilt = _drop_apple(px, py, ground, height, velocity, index / place.FPS - seconds)
+        else:
+            px, py = branch(ox, oy)
+        _paint_apple(frame, px, py, radius, 1 if ox > 0 else -1, tilt, ground)
 
 
 def add_trees(frame, grain, index, wet):
     """Near trees on the left and a few crowns behind the meadow."""
-    # Fruit positions are relative to the crown, with radii scaled by its spread.
+    # Crown coordinates, radius scale and optional (release second, ground offset in radii).
     near_apples = (
-        (-0.04, -0.38, 0.051), (0.22, -0.26, 0.056), (-0.22, -0.17, 0.06),
-        (0.01, -0.08, 0.052), (0.21, 0.035, 0.063), (-0.16, 0.13, 0.058),
-        (0.12, 0.21, 0.061),
+        (-0.04, -0.38, 0.051, None), (0.22, -0.26, 0.056, None),
+        (-0.22, -0.17, 0.06, None), (0.01, -0.08, 0.052, (12.5, 2.0)),
+        (0.21, 0.035, 0.063, (8.25, 0.4)), (-0.16, 0.13, 0.058, (2.25, 1.1)),
+        (0.12, 0.21, 0.061, None),
     )
     river_apples = (
-        (-0.12, -0.27, 0.062), (0.31, -0.11, 0.069),
-        (-0.37, 0.01, 0.071), (0.02, 0.16, 0.066),
+        (-0.12, -0.27, 0.062, None), (0.31, -0.11, 0.069, (6.25, 1.0)),
+        (-0.37, 0.01, 0.071, None), (0.02, 0.16, 0.066, None),
     )
     trees = (
         (78, 492, 292, 176, "near", near_apples),
