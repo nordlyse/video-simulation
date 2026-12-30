@@ -429,6 +429,8 @@ def _drop_fruit(x, y, ground, height, velocity, age):
 
 def _paint_apple(frame, x, y, radius, side, tilt=0.0, ground=None, *, green=False):
     """An apple with a short stem, a leaf and sunlight from the upper left."""
+    # Scale the drawing without moving the landing point or changing the bounce.
+    radius *= 0.85
     x0, y0, x1, y1 = _box(x, y, radius * 1.6, radius * 1.6, 2)
     yy, xx = np.ogrid[y0:y1, x0:x1]
     dx, dy = (xx - x) / radius, (yy - y) / radius
