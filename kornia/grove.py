@@ -13,6 +13,11 @@ HEIGHT = place.HEIGHT
 HORIZON = 318.0
 MEADOW = 392.0
 SUN = (168.0, 86.0)
+RIVER_TOP = int(MEADOW) - 32
+RIVER_LENGTH = HEIGHT - 1 - RIVER_TOP
+RIVER_WAVENUMBER = 106.0
+# Twelve ripple crests pass a fixed point in one clip.
+RIVER_SPEED = 12 * 2 * np.pi / (RIVER_WAVENUMBER * place.CLIP_SECONDS)
 
 
 def build_grove(grain):
@@ -125,6 +130,51 @@ def add_meadow(frame, grain):
     alpha = np.clip(cover, 0, 1)[..., None]
     base = frame.astype(np.float32)
     frame[:] = np.clip(base * (1 - alpha) + tone * alpha, 0, 255).astype(np.uint8)
+
+
+def _river_path(depth):
+    """Water and floating leaves share the same perspective and bends."""
+    along = np.log1p(1.8 * depth)
+    center = 463 - 165 * depth + (23 + 60 * depth) * np.cos(12 * along)
+    return along, center
+
+
+def add_river(frame, grain, index):
+    """Paint a winding stream from the distant trees to the foreground."""
+    y0 = RIVER_TOP
+    depth = np.linspace(0, 1, HEIGHT - y0, dtype=np.float32)[:, None]
+    along, center = _river_path(depth)
+    # Widen the horizontal span where the current runs across the frame.
+    half = (5 + 46 * depth ** 1.4) * np.hypot(1, 0.24 * np.gradient(center, axis=0))
+    x0 = int(np.min(center - half)) - 12
+    x1 = int(np.max(center + half)) + 12
+    xx = np.arange(x0, x1, dtype=np.float32)
+    noise = grain[y0:, x0:x1] - 0.5
+    inset = half - np.abs(xx - center) + (4 + 12 * depth) * noise
+
+    # A narrow earthen bank shades the water along both edges.
+    fade = np.clip(depth * 12, 0, 1)
+    bank = np.clip((inset + 3 + 5 * depth) / 3, 0, 1)
+    earth = np.array([29, 65, 59], np.float32) * (1 + 0.5 * noise[..., None])
+    _over(frame, x0, y0, x1, HEIGHT, bank * fade, earth)
+
+    # Broken sky reflections travel downstream, farther per frame up close.
+    phase = 2 * np.pi * index / place.FRAMES
+    current = along - RIVER_SPEED * index / place.FPS
+    wave = np.sin(RIVER_WAVENUMBER * current + 0.5 * np.sin(0.12 * xx + 22 * along) + noise)
+    flecks = np.cos(0.18 * (xx - center) + 61 * along - 7 * phase + 3 * noise)
+    glint = np.clip(5 * (wave - 0.8), 0, 1) * np.clip(0.3 + flecks, 0, 1)
+    light = np.clip(inset / (half * 0.65), 0, 1) * (0.38 + 0.5 * depth)
+    shade = np.array([73, 89, 38], np.float32)
+    sky = np.array([212, 168, 72], np.float32)
+    water = shade + (sky - shade) * light[..., None]
+    water += (9 * wave + 18 * noise)[..., None]
+    water += np.array([66, 94, 130], np.float32) * (glint * light)[..., None]
+    _over(frame, x0, y0, x1, HEIGHT, np.clip(inset / 2, 0, 1) * fade, water)
+
+    wet = np.zeros((HEIGHT, WIDTH), bool)
+    wet[y0:, x0:x1] = inset > 0
+    return wet
 
 
 def add_sun(frame):
@@ -293,8 +343,38 @@ def _wind_push(start, flight):
     return np.sum(gusts ** 2 * np.minimum(1.0, frames - steps)) / place.FPS
 
 
-def _falling_leaves(frame, index, x, base, height, spread):
-    """Stagger releases through the clip, then let each leaf settle in the grass."""
+def _float_leaf(frame, wet, x, y, seconds, size, fold, color, phase):
+    """Leave a ripple at touchdown and follow the current from that exact spot."""
+    if seconds < 0.75:
+        t = seconds / 0.75
+        radius = size * (0.6 + 2.2 * t)
+        x0, y0, x1, y1 = _box(x, y, radius, radius * 0.4, 2)
+        yy, xx = np.ogrid[y0:y1, x0:x1]
+        ring = np.clip(1.6 - np.abs(np.hypot(xx - x, 2.5 * (yy - y)) - radius), 0, 1)
+        ring *= wet[y0:y1, x0:x1] * (1 - t) * 0.7
+        _over(frame, x0, y0, x1, y1, ring, np.array([255, 242, 189], np.float32))
+
+    # Advance in the same space as the ripples, not in screen pixels.
+    along, entry = _river_path((y - RIVER_TOP) / RIVER_LENGTH)
+    travel = seconds * RIVER_SPEED * (1.12 + 0.04 * np.cos(phase))
+    depth = np.expm1(along + travel) / 1.8
+    py = RIVER_TOP + depth * RIVER_LENGTH
+    size *= np.exp(travel)
+    if py - size >= HEIGHT:
+        return
+
+    _, center = _river_path(depth)
+    settle = 1 - np.exp(-1.5 * seconds)
+    drift = (3 + 6 * depth) * np.sin(phase + 0.9 * seconds)
+    px = center + (x - entry) * (1 - 0.35 * settle) + drift * settle
+    tilt = 0.55 * np.sin(phase + 1.4 * seconds) * settle
+    fold += (0.36 - fold) * settle
+    _paint_leaf(frame, px, py + 1.3, size, tilt, fold, (49, 58, 18), 0.55)
+    _paint_leaf(frame, px, py, size, tilt, fold, color, 1.0)
+
+
+def _falling_leaves(frame, index, x, base, height, spread, wet):
+    """Stagger releases, then let each leaf settle on land or drift downstream."""
     rng = np.random.default_rng(x)
     gust = wind_gust(index % place.FRAMES)
     colors = ((34, 166, 108), (28, 148, 68), (30, 182, 198), (38, 174, 136))
@@ -303,8 +383,7 @@ def _falling_leaves(frame, index, x, base, height, spread):
         start = (i + delay) * place.FRAMES / count
         age = (index - start) % place.FRAMES / place.FPS
         duration = 2.8 + 1.5 * hang
-        if age >= duration + 1.0:
-            continue
+        since_landing = age - duration
 
         # Higher branches are narrower and lean farther at the moment of release.
         origin = x + (side - 0.5) * (1.36 - 0.44 * level) * spread
@@ -325,11 +404,41 @@ def _falling_leaves(frame, index, x, base, height, spread):
         size = (3.0 + height * 0.02) * (0.8 + 0.35 * scale)
         tilt = (1.1 * np.cos(flutter) - 0.4 * gust) * min(1.0, (1.0 - progress) * 6)
         fold = 0.33 + 0.13 * np.sin(1.5 * flutter)
-        opacity = min(1.0, age * 4, duration + 1.0 - age)
-        _paint_leaf(frame, px, py, size, tilt, fold, colors[i % len(colors)], opacity)
+        color = colors[i % len(colors)]
+        if since_landing >= 0 and 0 <= round(px) < WIDTH and wet[round(py), round(px)]:
+            _float_leaf(frame, wet, px, py, since_landing, size, fold, color, phase)
+        elif since_landing < 1.0:
+            opacity = min(1.0, age * 4, 1.0 - since_landing)
+            _paint_leaf(frame, px, py, size, tilt, fold, color, opacity)
 
 
-def _tree(frame, grain, x, base, height, spread, kind, index):
+def _paint_apple(frame, x, y, radius, side):
+    """A red apple with a short stem, a leaf and sunlight from the upper left."""
+    x0, y0, x1, y1 = _box(x, y, radius * 1.6, radius * 1.6, 2)
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    nx, ny = (xx - x) / radius, (yy - y) / radius
+    shadow = np.clip(1.4 - np.hypot(nx - 0.22, ny - 0.28), 0, 1)
+    _over(frame, x0, y0, x1, y1, shadow * 0.45, (8, 24, 12))
+    stem = np.clip(1.3 - np.abs(nx + side * (ny + 0.7) * 0.35) * radius, 0, 1)
+    stem *= (ny > -1.45) & (ny < -0.5)
+    _over(frame, x0, y0, x1, y1, stem, (35, 69, 103))
+    _paint_leaf(
+        frame, x - side * radius * 0.4, y - radius * 1.24,
+        radius * 0.57, side * 0.44, 0.42, (34, 165, 90), 1.0,
+    )
+
+    # Taper the base and dip the shoulders around the stem.
+    dip = 0.22 * np.exp(-14 * nx ** 2)
+    dist = np.hypot(nx * (1 + 0.18 * ny), ny * (1.04 + dip))
+    mask = np.clip((1 - dist) * radius + 0.5, 0, 1)
+    light = np.clip(0.65 - 0.42 * nx - 0.46 * ny, 0, 1)
+    shine = np.exp(-((nx + 0.43) ** 2 * 35 + (ny + 0.43) ** 2 * 21))
+    tone = (23, 20, 124) + light[..., None] * (12, 38, 118)
+    tone += shine[..., None] * (115, 132, 30)
+    _over(frame, x0, y0, x1, y1, mask, tone)
+
+
+def _tree(frame, grain, x, base, height, spread, kind, index, apples):
     """One tree. Broadleaf for the grove, a narrower crown farther back."""
     lean = _tree_lean(x, height, index)
     shade = np.zeros(frame.shape[:2], np.float32)
@@ -361,37 +470,48 @@ def _tree(frame, grain, x, base, height, spread, kind, index):
         (0.44, -0.08, 0.3, 0.2, 0.84),
         (0.02, 0.02, 0.34, 0.22, 0.88),
     )
-    for ox, oy, rx, ry, amount in lobes:
+
+    def branch(ox, oy):
         # Higher lobes travel farther, so the crown leans with the wind.
         reach = np.clip(0.45 - oy, 0.35, 1.0)
-        _paint_lobe(
-            frame,
-            grain,
-            x + ox * spread + lean * reach,
-            crown_y + oy * height,
-            rx * spread,
-            ry * height,
-            amount,
-        )
-    _falling_leaves(frame, index, x, base, height, spread)
+        return x + ox * spread + lean * reach, crown_y + oy * height
+
+    for ox, oy, rx, ry, amount in lobes:
+        px, py = branch(ox, oy)
+        _paint_lobe(frame, grain, px, py, rx * spread, ry * height, amount)
+    for ox, oy, scale in apples:
+        px, py = branch(ox, oy)
+        _paint_apple(frame, px, py, spread * scale, 1 if ox > 0 else -1)
 
 
-def add_trees(frame, grain, index):
+def add_trees(frame, grain, index, wet):
     """Near trees on the left and a few crowns behind the meadow."""
-    trees = (
-        (78, 492, 292, 176, "near"),
-        (228, 458, 214, 132, "near"),
-        (372, 430, 168, 92, "pine"),
-        (508, 418, 142, 86, "near"),
-        (628, 410, 118, 68, "pine"),
-        (910, 424, 156, 96, "near"),
+    # Fruit positions are relative to the crown, with radii scaled by its spread.
+    near_apples = (
+        (-0.04, -0.38, 0.051), (0.22, -0.26, 0.056), (-0.22, -0.17, 0.06),
+        (0.01, -0.08, 0.052), (0.21, 0.035, 0.063), (-0.16, 0.13, 0.058),
+        (0.12, 0.21, 0.061),
     )
-    for x, base, height, spread, kind in trees:
-        _tree(frame, grain, x, base, height, spread, kind, index)
+    river_apples = (
+        (-0.12, -0.27, 0.062), (0.31, -0.11, 0.069),
+        (-0.37, 0.01, 0.071), (0.02, 0.16, 0.066),
+    )
+    trees = (
+        (78, 492, 292, 176, "near", near_apples),
+        (228, 458, 214, 132, "near", ()),
+        (372, 430, 168, 92, "pine", ()),
+        (508, 418, 142, 86, "near", river_apples),
+        (628, 410, 118, 68, "pine", ()),
+        (910, 424, 156, 96, "near", ()),
+    )
+    for x, base, height, spread, kind, apples in trees:
+        _tree(frame, grain, x, base, height, spread, kind, index, apples)
+        if kind == "near":
+            _falling_leaves(frame, index, x, base, height, spread, wet)
 
 
-def sway_meadow(frame, index):
-    """Blades lean left with the same wind that carries the clouds."""
+def sway_meadow(frame, index, wet):
+    """Blades rooted on land can lean over the river in the wind."""
     gust = wind_gust(index)
     grass = np.random.default_rng(13)
     count = 1600
@@ -407,7 +527,7 @@ def sway_meadow(frame, index):
         np.array([48, 142, 58], np.float32),
         np.array([32, 102, 40], np.float32),
     )
-    for blade in range(count):
+    for blade in np.flatnonzero(~wet[ys, xs]):
         x = int(xs[blade])
         y = int(ys[blade])
         top = max(int(MEADOW) + 4, y - int(heights[blade]))
@@ -442,8 +562,9 @@ def compose_grove(index, sprite, grain, backdrop):
     add_sun(frame)
     add_grove_clouds(frame, index)
     add_far_wood(frame, grain, index)
-    add_trees(frame, grain, index)
-    sway_meadow(frame, index)
+    wet = add_river(frame, grain, index)
+    add_trees(frame, grain, index, wet)
+    sway_meadow(frame, index, wet)
     placed = False
     if sprite is not None:
         sx, sy, sw, sh = place.sprite_box(WIDTH, HEIGHT, sprite)
