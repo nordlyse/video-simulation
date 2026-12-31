@@ -429,6 +429,8 @@ def _drop_fruit(x, y, ground, height, velocity, age):
 
 def _paint_apple(frame, x, y, radius, side, tilt=0.0, ground=None, *, green=False):
     """An apple with a short stem, a leaf and sunlight from the upper left."""
+    # Scale the drawing without moving the landing point or changing the bounce.
+    radius *= 0.72
     x0, y0, x1, y1 = _box(x, y, radius * 1.6, radius * 1.6, 2)
     yy, xx = np.ogrid[y0:y1, x0:x1]
     dx, dy = (xx - x) / radius, (yy - y) / radius
@@ -467,6 +469,7 @@ def _paint_apple(frame, x, y, radius, side, tilt=0.0, ground=None, *, green=Fals
 
 def _paint_cherries(frame, x, y, radius, side, tilt=0.0, ground=None):
     """Two glossy cherries hanging from a single fork, even as they fall."""
+    radius *= 0.85
     x0, y0, x1, y1 = _box(x, y, 3 * radius, 3.6 * radius, 2)
     yy, xx = np.ogrid[y0:y1, x0:x1]
     dx, dy = (xx - x) / radius, (yy - y) / radius
@@ -570,23 +573,30 @@ def add_trees(frame, grain, index, wet):
         (red, -0.04, -0.38, 0.051, None), (red, 0.22, -0.26, 0.056, None),
         (red, -0.22, -0.17, 0.06, None), (red, 0.01, -0.08, 0.052, (12.5, 2.0)),
         (red, 0.21, 0.035, 0.063, (8.25, 0.4)), (red, -0.16, 0.13, 0.058, (2.25, 1.1)),
-        (red, 0.12, 0.21, 0.061, None),
+        (red, 0.12, 0.21, 0.061, None), (red, -0.18, -0.32, 0.052, None),
+        (red, 0.09, -0.18, 0.055, None), (red, -0.27, 0.21, 0.057, None),
         (green, -0.06, -0.25, 0.053, None), (green, 0.22, -0.13, 0.055, None),
         (green, -0.25, 0.0, 0.058, None), (green, -0.045, 0.20, 0.056, (11.5, 2.8)),
+        (green, 0.10, -0.33, 0.051, None), (green, -0.13, -0.09, 0.054, None),
+        (green, 0.05, 0.09, 0.059, None),
     )
     river_apples = (
         (red, -0.12, -0.27, 0.062, None), (red, 0.31, -0.11, 0.069, (6.25, 1.0)),
         (red, -0.37, 0.01, 0.071, None), (red, 0.02, 0.16, 0.066, None),
+        (red, -0.24, -0.13, 0.064, None), (red, 0.17, 0.05, 0.068, None),
         (green, 0.03, -0.08, 0.066, None), (green, -0.17, 0.19, 0.068, (3.5, 1.2)),
+        (green, 0.15, -0.31, 0.063, None),
     )
     near_cherries = (
         (pair, -0.045, -0.31, 0.045, None), (pair, 0.28, -0.15, 0.047, None),
         (pair, -0.37, -0.105, 0.047, (4.25, 1.6)), (pair, -0.09, 0.065, 0.046, None),
-        (pair, 0.18, 0.2, 0.05, (10.5, 0.2)),
+        (pair, 0.18, 0.2, 0.05, (10.5, 0.2)), (pair, 0.16, -0.36, 0.044, None),
+        (pair, -0.015, -0.10, 0.048, None), (pair, 0.36, 0.04, 0.046, None),
     )
     far_cherries = (
         (pair, -0.06, -0.27, 0.05, None), (pair, 0.31, -0.055, 0.053, (14.0, 1.6)),
         (pair, -0.38, -0.025, 0.052, (1.0, 1.0)), (pair, 0.04, 0.18, 0.055, None),
+        (pair, 0.19, -0.24, 0.049, None), (pair, -0.11, -0.01, 0.051, None),
     )
     trees = (
         (78, 492, 292, 176, "apple", near_apples),
