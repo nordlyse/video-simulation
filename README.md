@@ -36,7 +36,7 @@ A slow sheet of lava spreads from the summit. Its dark crust breaks around a mol
 
 **Grove.** The sun sits in the upper left above a green meadow and a distant wood. Red and green apples sway on the large tree on the left and a smaller tree by the river. The other two broadleaf trees bear pairs of cherries joined at the stems. Four red apples, two green apples and four cherry pairs fall at different times, bounce once and stay in the grass. The cherries stay together, and no new fruit grows during the clip.
 
-Ripples carry glints of light downstream as grass leans over the banks. Leaves break away from the broadleaf trees, not the pines. Gusts lift them and sweep them left. Leaves that land on the person's head or shoulders stay there, and later leaves can pile up on top of them. Others settle in the grass or send out a small ripple as they hit the water and float downstream.
+Ripples carry glints of light downstream as grass leans over the banks. Leaves break away from the broadleaf trees, not the pines. Most leaves that land on the person's head or shoulders pile up there. A strong gust occasionally lifts an exposed leaf and carries it left. Leaves settle in the grass or send out a small ripple as they hit the water and float downstream.
 
 </details>
 

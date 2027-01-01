@@ -377,6 +377,13 @@ def _float_leaf(frame, wet, x, y, seconds, size, fold, color, phase):
     _paint_leaf(frame, px, py, size, tilt, fold, color, 1.0)
 
 
+def _leaf_flutter(flutter, gust, progress):
+    """Curl and turn in a gust, then flatten just before landing."""
+    tilt = (1.1 * np.cos(flutter) - 0.4 * gust) * min(1.0, (1.0 - progress) * 6)
+    fold = 0.33 + 0.13 * np.sin(1.5 * flutter)
+    return tilt, fold
+
+
 def _leaf_positions(index, x, base, height, spread, center):
     """Stagger releases and carry some leaves from the upwind tree into the foreground."""
     rng = np.random.default_rng(x)
@@ -413,8 +420,7 @@ def _leaf_positions(index, x, base, height, spread, center):
             px -= reach * progress * (2 - progress)
             py -= 0.8 * height * np.sin(np.pi * progress)
             size *= 1 + 0.45 * progress
-        tilt = (1.1 * np.cos(flutter) - 0.4 * gust) * min(1.0, (1.0 - progress) * 6)
-        fold = 0.33 + 0.13 * np.sin(1.5 * flutter)
+        tilt, fold = _leaf_flutter(flutter, gust, progress)
         color = colors[i % len(colors)]
         # A leaf already aloft at frame zero is distinct from the next release.
         key = (x, i, index < start)
@@ -434,6 +440,20 @@ def _person_edge(sprite):
     return tuple(edge)
 
 
+def _leaf_span(x, size):
+    radius = max(1, round(size * 0.7))
+    return max(0, x - radius), min(WIDTH - 1, x + radius)
+
+
+def _raise_surface(surface, x, y, size, angle):
+    """Only leaves still resting on the person can support the next arrival."""
+    left, right = _leaf_span(x, size)
+    dx = np.arange(left, right + 1) - x
+    top = y + dx * np.tan(angle) - size * 0.36 * (1 - (dx / size) ** 2)
+    patch = surface[left:right + 1]
+    np.minimum(patch, top, out=patch)
+
+
 def _catch_leaf(surface, previous, x, y, size, tilt):
     """Sweep the falling blade across the surface, then raise just its footprint."""
     old_x, old_y = previous
@@ -447,17 +467,48 @@ def _catch_leaf(surface, previous, x, y, size, tilt):
         bottom = old_y + (y - old_y) * step / steps + size * 0.25
         if not 0 <= bottom - surface[col] <= size * 0.5:
             continue
-        radius = max(1, round(size * 0.7))
-        left, right = max(0, col - radius), min(WIDTH - 1, col + radius)
+        left, right = _leaf_span(col, size)
         slope = np.clip((surface[right] - surface[left]) / (right - left), -0.55, 0.55)
         angle = np.arctan(slope) + 0.12 * tilt
         cy = surface[col] - size * 0.1
-        dx = np.arange(left, right + 1) - col
-        top = cy + dx * np.tan(angle) - size * 0.36 * (1 - (dx / size) ** 2)
-        patch = surface[left:right + 1]
-        np.minimum(patch, top, out=patch)
+        _raise_surface(surface, col, cy, size, angle)
         return col, cy, size, angle
     return None
+
+
+def _loose_leaf(settled, index):
+    """Peel off the downwind edge without pulling out a supporting leaf."""
+    candidates = []
+    for i, (pose, landed, _, _) in enumerate(settled):
+        x, _, size, _, _ = pose
+        if index - landed < 0.75 * place.FPS:
+            continue
+        left, right = _leaf_span(x, size)
+        if any(left <= other[0] <= right for other, *_ in settled[i + 1:]):
+            continue
+        candidates.append((x, i))
+    return min(candidates)[1] if candidates else None
+
+
+def _blown_leaf(pose, start, phase, index):
+    """Lift from the exact resting pose, flutter left and settle in the foreground."""
+    x, y, size, angle, color = pose
+    age = (index - start) / place.FPS
+    duration = 2.5 + 0.3 * np.cos(phase)
+    flight = min(age, duration)
+    progress = flight / duration
+    push = _wind_push(start, flight)
+    gust = wind_gust(index)
+    flutter = phase + 3.2 * flight + 2.1 * push
+    drift = 32 * flight + 100 * push + 6 * (np.sin(flutter) - np.sin(phase))
+    x -= drift * (1 - np.exp(-3 * flight))
+    lift = 7 * size + 18 * gust ** 2 + 5 * np.sin(2 * flutter)
+    y += (HEIGHT - 20 - y) * progress ** 2 - lift * np.sin(np.pi * progress)
+    tilt, fold = _leaf_flutter(flutter, gust, progress)
+    opening = min(1.0, 4 * flight)
+    tilt = angle * (1 - opening) + tilt * opening
+    fold = 0.42 * (1 - opening) + fold * opening
+    return (x, y, size, tilt, fold, color), age, age - duration
 
 
 @lru_cache(maxsize=1)
@@ -467,7 +518,9 @@ def _leaf_frames(edge):
     columns = np.flatnonzero(surface < HEIGHT)
     center = (columns[0] + columns[-1]) / 2 if len(columns) else None
     previous = {}
-    caught = {}
+    caught = set()
+    settled = []
+    released = []
     frames = []
     broadleaf = [(x, base, height, spread) for x, base, height, spread, kind, _ in _trees() if kind != "pine"]
     for index in range(place.FRAMES):
@@ -482,11 +535,29 @@ def _leaf_frames(edge):
                     px, py, size, tilt, _, color = pose
                     contact = _catch_leaf(surface, previous.get(key, (px, py)), px, py, size, tilt)
                     if contact is not None:
-                        caught[key] = (*contact, color)
+                        caught.add(key)
+                        settled.append(((*contact, color), index, phase, x))
                         continue
                     previous[key] = px, py
                 free[x].append((pose, age, since_landing, phase))
-        frames.append((free, tuple(caught.values())))
+        # At most one departure per strong gust and per four arrivals.
+        if len(caught) >= 4 * (len(released) + 1) and wind_gust(index - 1) < 0.92 <= wind_gust(index):
+            loose = _loose_leaf(settled, index)
+            if loose is not None:
+                pose, _, phase, tree = settled.pop(loose)
+                released.append((pose, index, phase, tree))
+                surface[:] = edge
+                for resting, *_ in settled:
+                    _raise_surface(surface, *resting[:4])
+
+        airborne = []
+        for pose, start, phase, tree in released:
+            flying, age, since_landing = _blown_leaf(pose, start, phase, index)
+            if since_landing < 0:
+                airborne.append(flying)
+            else:
+                free[tree].append((flying, age, since_landing, phase))
+        frames.append((free, tuple(pose for pose, *_ in settled), airborne))
     return frames
 
 
@@ -826,7 +897,7 @@ def compose_grove(index, sprite, grain, backdrop):
     add_grove_clouds(frame, index)
     add_far_wood(frame, grain, index)
     wet = add_river(frame, grain, index)
-    leaves, settled = _leaf_frames(_person_edge(sprite))[index]
+    leaves, settled, airborne = _leaf_frames(_person_edge(sprite))[index]
     add_trees(frame, grain, index, wet, leaves)
     sway_meadow(frame, index, wet)
     placed = False
@@ -837,6 +908,8 @@ def compose_grove(index, sprite, grain, backdrop):
         for x, y, size, tilt, color in settled:
             _paint_leaf(frame, x + 0.6, y + 1.5, size, tilt, 0.42, (12, 30, 14), 0.5)
             _paint_leaf(frame, x, y, size, tilt, 0.42, color, 1.0)
+        for pose in airborne:
+            _paint_leaf(frame, *pose, 1.0)
     return frame, placed
 
 
