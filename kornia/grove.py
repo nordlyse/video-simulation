@@ -1,9 +1,9 @@
 """A sunny grove vector scene. The person stands on a meadow among trees.
 
-The person frame stays on this machine. This module only paints the background.
+The person frame stays on this machine. Leaves settle along the cutout's silhouette.
 """
 
-from functools import partial
+from functools import lru_cache, partial
 
 import cv2
 import numpy as np
@@ -375,8 +375,8 @@ def _float_leaf(frame, wet, x, y, seconds, size, fold, color, phase):
     _paint_leaf(frame, px, py, size, tilt, fold, color, 1.0)
 
 
-def _falling_leaves(frame, index, x, base, height, spread, wet):
-    """Stagger releases, then let each leaf settle on land or drift downstream."""
+def _leaf_positions(index, x, base, height, spread, center):
+    """Stagger releases and carry some leaves from the upwind tree into the foreground."""
     rng = np.random.default_rng(x)
     gust = wind_gust(index % place.FRAMES)
     colors = ((34, 166, 108), (28, 148, 68), (30, 182, 198), (38, 174, 136))
@@ -384,7 +384,8 @@ def _falling_leaves(frame, index, x, base, height, spread, wet):
     for i, (delay, side, level, hang, phase, scale) in enumerate(rng.random((count, 6))):
         start = (i + delay) * place.FRAMES / count
         age = (index - start) % place.FRAMES / place.FPS
-        duration = 2.8 + 1.5 * hang
+        foreground = center is not None and x > center and level > 0.2
+        duration = 2.8 + 1.5 * hang + (0.9 if foreground else 0)
         since_landing = age - duration
 
         # Higher branches are narrower and lean farther at the moment of release.
@@ -399,19 +400,103 @@ def _falling_leaves(frame, index, x, base, height, spread, wet):
         flutter = phase + flight * (2.4 + 1.2 * scale) + 2.1 * push
         drift = (0.52 + 0.18 * hang) * push
         sway = 0.085 * (np.sin(flutter) - np.sin(phase))
-        px = origin + spread * (sway - drift)
-        py = base - drop + (drop + height * 0.04) * progress
-        py += height * (0.018 * np.sin(2 * flutter) - 0.09 * gust ** 2) * np.sin(np.pi * progress)
-
         size = (3.0 + height * 0.02) * (0.8 + 0.35 * scale)
+        ground_offset = HEIGHT - 20 - base if foreground else height * 0.04
+        px = origin + spread * (sway - drift)
+        py = base - drop + (drop + ground_offset) * progress
+        py += height * (0.018 * np.sin(2 * flutter) - 0.09 * gust ** 2) * np.sin(np.pi * progress)
+        if foreground:
+            # High leaves ride a longer arc and look larger as they approach.
+            reach = max(0, x - center - spread * (1 + 0.5 * np.sin(phase)))
+            px -= reach * progress * (2 - progress)
+            py -= 0.8 * height * np.sin(np.pi * progress)
+            size *= 1 + 0.45 * progress
         tilt = (1.1 * np.cos(flutter) - 0.4 * gust) * min(1.0, (1.0 - progress) * 6)
         fold = 0.33 + 0.13 * np.sin(1.5 * flutter)
         color = colors[i % len(colors)]
+        # A leaf already aloft at frame zero is distinct from the next release.
+        key = (x, i, index < start)
+        yield key, (px, py, size, tilt, fold, color), age, since_landing, phase
+
+
+def _person_edge(sprite):
+    """Top solid pixel in each column, in the same coordinates as paste_person."""
+    if sprite is None:
+        return ()
+    x, y, width, _ = place.sprite_box(WIDTH, HEIGHT, sprite)
+    solid = sprite[:, :, 3] >= 128
+    if not solid.any():
+        return ()
+    edge = np.full(WIDTH, HEIGHT, np.float32)
+    edge[x:x + width] = np.where(solid.any(axis=0), y + solid.argmax(axis=0), HEIGHT)
+    return tuple(edge)
+
+
+def _catch_leaf(surface, previous, x, y, size, tilt):
+    """Sweep the falling blade across the surface, then raise just its footprint."""
+    old_x, old_y = previous
+    if y <= old_y:
+        return None
+    steps = int(np.ceil(max(abs(x - old_x), y - old_y)))
+    for step in range(1, steps + 1):
+        col = round(old_x + (x - old_x) * step / steps)
+        if not 0 <= col < WIDTH or surface[col] >= HEIGHT:
+            continue
+        bottom = old_y + (y - old_y) * step / steps + size * 0.25
+        if not 0 <= bottom - surface[col] <= size * 0.5:
+            continue
+        radius = max(1, round(size * 0.7))
+        left, right = max(0, col - radius), min(WIDTH - 1, col + radius)
+        slope = np.clip((surface[right] - surface[left]) / (right - left), -0.55, 0.55)
+        angle = np.arctan(slope) + 0.12 * tilt
+        cy = surface[col] - size * 0.1
+        dx = np.arange(left, right + 1) - col
+        top = cy + dx * np.tan(angle) - size * 0.36 * (1 - (dx / size) ** 2)
+        patch = surface[left:right + 1]
+        np.minimum(patch, top, out=patch)
+        return col, cy, size, angle
+    return None
+
+
+@lru_cache(maxsize=1)
+def _leaf_frames(edge):
+    """Simulate once per silhouette so previews and out-of-order frames agree."""
+    surface = np.array(edge)
+    columns = np.flatnonzero(surface < HEIGHT)
+    center = (columns[0] + columns[-1]) / 2 if len(columns) else None
+    previous = {}
+    caught = {}
+    frames = []
+    broadleaf = [(x, base, height, spread) for x, base, height, spread, kind, _ in _trees() if kind != "pine"]
+    for index in range(place.FRAMES):
+        free = {}
+        for x, base, height, spread in broadleaf:
+            free[x] = []
+            positions = _leaf_positions(index, x, base, height, spread, center)
+            for key, pose, age, since_landing, phase in positions:
+                if key in caught:
+                    continue
+                if edge and since_landing < 1 / place.FPS:
+                    px, py, size, tilt, _, color = pose
+                    contact = _catch_leaf(surface, previous.get(key, (px, py)), px, py, size, tilt)
+                    if contact is not None:
+                        caught[key] = (*contact, color)
+                        continue
+                    previous[key] = px, py
+                free[x].append((pose, age, since_landing, phase))
+        frames.append((free, tuple(caught.values())))
+    return frames
+
+
+def _falling_leaves(frame, wet, leaves):
+    """Uncaught leaves settle on land or drift downstream."""
+    for pose, age, since_landing, phase in leaves:
+        px, py, size, tilt, fold, color = pose
         if since_landing >= 0 and 0 <= round(px) < WIDTH and wet[round(py), round(px)]:
             _float_leaf(frame, wet, px, py, since_landing, size, fold, color, phase)
         elif since_landing < 1.0:
             opacity = min(1.0, age * 4, 1.0 - since_landing)
-            _paint_leaf(frame, px, py, size, tilt, fold, color, opacity)
+            _paint_leaf(frame, *pose, opacity)
 
 
 def _drop_fruit(x, y, ground, height, velocity, age):
@@ -563,7 +648,7 @@ def _tree(frame, grain, x, base, height, spread, kind, index, fruit):
         paint_fruit(frame, px, py, radius, 1 if ox > 0 else -1, tilt, ground)
 
 
-def add_trees(frame, grain, index, wet):
+def _trees():
     """Near trees on the left and a few crowns behind the meadow."""
     red = _paint_apple
     green = partial(_paint_apple, green=True)
@@ -598,7 +683,7 @@ def add_trees(frame, grain, index, wet):
         (pair, -0.38, -0.025, 0.052, (1.0, 1.0)), (pair, 0.04, 0.18, 0.055, None),
         (pair, 0.19, -0.24, 0.049, None), (pair, -0.11, -0.01, 0.051, None),
     )
-    trees = (
+    return (
         (78, 492, 292, 176, "apple", near_apples),
         (228, 458, 214, 132, "cherry", near_cherries),
         (372, 430, 168, 92, "pine", ()),
@@ -606,10 +691,13 @@ def add_trees(frame, grain, index, wet):
         (628, 410, 118, 68, "pine", ()),
         (910, 424, 156, 96, "cherry", far_cherries),
     )
-    for x, base, height, spread, kind, fruit in trees:
+
+
+def add_trees(frame, grain, index, wet, leaves):
+    for x, base, height, spread, kind, fruit in _trees():
         _tree(frame, grain, x, base, height, spread, kind, index, fruit)
         if kind != "pine":
-            _falling_leaves(frame, index, x, base, height, spread, wet)
+            _falling_leaves(frame, wet, leaves[x])
 
 
 def sway_meadow(frame, index, wet):
@@ -665,13 +753,17 @@ def compose_grove(index, sprite, grain, backdrop):
     add_grove_clouds(frame, index)
     add_far_wood(frame, grain, index)
     wet = add_river(frame, grain, index)
-    add_trees(frame, grain, index, wet)
+    leaves, settled = _leaf_frames(_person_edge(sprite))[index]
+    add_trees(frame, grain, index, wet, leaves)
     sway_meadow(frame, index, wet)
     placed = False
     if sprite is not None:
         sx, sy, sw, sh = place.sprite_box(WIDTH, HEIGHT, sprite)
         place.add_contact_shadow(frame, sx, sy, sw, sh)
         placed = place.paste_person(frame, sun_sprite(sprite))
+        for x, y, size, tilt, color in settled:
+            _paint_leaf(frame, x + 0.6, y + 1.5, size, tilt, 0.42, (12, 30, 14), 0.5)
+            _paint_leaf(frame, x, y, size, tilt, 0.42, color, 1.0)
     return frame, placed
 
 
