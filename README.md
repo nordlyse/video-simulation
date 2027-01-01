@@ -23,7 +23,7 @@ Each scene runs for 16 seconds at 960 × 540 and 12 fps. The renderer writes a v
 | --- | --- | --- |
 | `volcano` (default) | Lava descends from the summit, spreads through the grass and melts the person from the side nearest the flow. The scene resets after eight seconds. | `volcano.mp4` |
 | `arctic` | Two waves roll past the glaciers. Snow drifts across the sky and piles up on the ice beneath the person. | `arctic.mp4` |
-| `grove` | A small river winds through a sunny meadow. Clouds drift left. Gusts bend the trees and grass and carry falling leaves onto the meadow or into the current. | `grove.mp4` |
+| `grove` | A small river winds through a sunny meadow. Gusts carry leaves onto the person, into the grass or down the river. | `grove.mp4` |
 
 <details>
 <summary>Scene details</summary>
@@ -36,7 +36,7 @@ A slow sheet of lava spreads from the summit. Its dark crust breaks around a mol
 
 **Grove.** The sun sits in the upper left above a green meadow and a distant wood. Red and green apples sway on the large tree on the left and a smaller tree by the river. The other two broadleaf trees bear pairs of cherries joined at the stems. Four red apples, two green apples and four cherry pairs fall at different times, bounce once and stay in the grass. The cherries stay together, and no new fruit grows during the clip.
 
-Ripples carry glints of light downstream as grass leans over the banks. Leaves break away from the broadleaf trees, not the pines. Gusts lift them and sweep them left. Leaves that land on the meadow settle in the grass. Those that hit the water send out a small ripple and float around the bends toward the foreground.
+Ripples carry glints of light downstream as grass leans over the banks. Leaves break away from the broadleaf trees, not the pines. Most leaves that land on the person's head or shoulders pile up there. A strong gust occasionally lifts an exposed leaf and carries it left. Leaves settle in the grass or send out a small ripple as they hit the water and float downstream.
 
 </details>
 
